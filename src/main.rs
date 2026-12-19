@@ -190,20 +190,28 @@ fn listen(args: &[String]) -> Result<()> {
             Mode::Preview => "PREVIEW · no desktop actions",
         }
     );
+    let mut capture = None;
     while !cancelled() && Instant::now() < deadline {
-        let Some(text) = mic::listen(&engine, deadline)? else {
+        if capture.is_none() {
+            capture = Some(mic::Capture::open()?);
+        }
+        let Some(text) = capture.as_mut().unwrap().listen(&engine, deadline)? else {
             if once && !cancelled() {
                 bail!("listening timed out");
             }
             break;
         };
-        match respond(&text, mode, has("--speak"), has("--show-text")) {
+        let speak = has("--speak");
+        if speak || once {
+            capture = None;
+        }
+        match respond(&text, mode, speak, has("--show-text")) {
             Ok(true) => break,
             Ok(false) => {}
             Err(err) if once => return Err(err),
             Err(err) => eprintln!("Command failed: {err:#}"),
         }
-        if once {
+        if once || cancelled() || Instant::now() >= deadline {
             break;
         }
     }

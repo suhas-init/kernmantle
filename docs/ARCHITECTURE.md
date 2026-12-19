@@ -37,13 +37,15 @@ independent. No direct evdev, compositor key injection or screen permissions.
 
 One reader thread sends 640-sample frames to a queue of 12. Data over 400 ms
 old in the queue ends the session. The gate keeps six previous frames (240 ms),
-opens at RMS 0.006 and finishes after 15 quiet frames (600 ms). Reaching
+requires two consecutive frames above RMS 0.006 and finishes after 13 quiet frames (520 ms). Reaching
 12 seconds of continuous input rejects the utterance. The energy gate is a
 CPU optimization that can fail in loud rooms. A long pause can split an
 utterance. No partial decoder hypotheses are actionable. On disconnect we
-discard unfinished speech. On completion we close the recorder before feedback
-and open a new one only for the next turn. This deliberately trades some
-turnaround time for avoiding self-triggering and stale input.
+discard unfinished speech. For repeated commands the same recorder stays open.
+The reader discards frames during dispatch. The next turn skips queued data
+and reads begun before resuming, and uses fresh gate and decoder state.
+Spoken replies and one-shot sessions still close capture before dispatch.
+The command prefix and authorization rules apply independently on every turn.
 
 `speech.rs` verifies the model, vocabulary and token checksums before loading
 the native runtime. It uses a single CPU inference thread, modified beam

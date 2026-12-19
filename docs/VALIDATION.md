@@ -72,3 +72,41 @@ to improve a demo. Benchmark end-of-speech to verified action, report p50 and
 p95 per desktop, then evaluate a faster endpoint detector and model loading.
 Validate a fresh Debian GNOME Wayland installation, real PipeWire, audio
 device changes, player races and packaging before calling this a public beta.
+
+## Phase 2 comparison with 30a0cc5
+
+The figures above describe the original alpha. We profiled the same VM with
+a fresh process and a warm file cache. Explicit Zipformer2 selection avoids
+the extra encoder load observed during model detection. Checksums remain
+mandatory. The final decoder flush now adds 750 ms of synthetic silence.
+The live gate requires two loud frames and ends after 520 ms of quiet.
+
+| Single paired observation | Original | Phase 2 |
+| --- | ---: | ---: |
+| Model ready | 5315 ms | 2518 ms |
+| Demo elapsed | 6.34 s | 3.42 s |
+| Demo peak RSS | 148848 KiB | 156180 KiB |
+| Start of synthetic mute playback to verified mute | 2142 ms | 2063 ms |
+| Mute response to next listening prompt | 2030 ms | 78 ms |
+
+Timing used monotonic timestamps around paplay launch, km's result and its
+next prompt on a private PulseAudio server. Playback includes the spoken
+phrase, leading silence and device buffering. These are exploratory runs
+during tuning, not percentiles. Peak RSS increased despite streaming WAV
+input in fixed frames. The speech model remains the dominant cost.
+
+Reproduce the optional synthetic regression with FFmpeg including Flite.
+The test binary lives under deps, so pass the model directory explicitly.
+
+```sh
+KM_MODEL_DIR="$PWD/models/en-20230626" cargo test --release --locked --bin km -- --ignored --nocapture
+```
+
+The test compares exact transcripts across 12 commands and four synthetic
+voices, separately checking that no mismatch or distractor issues a desktop
+permit. It uses the same clips for tuning and regression, not a held-out
+human validation set. Keep the prefix and full-clause policy strict.
+
+Exact matches increased from 13/48 to 15/48. Both rejected all 16 negative
+clips. The private audio test also verified the same recorder served both
+turns, and a separate SIGINT check exited successfully during silence.

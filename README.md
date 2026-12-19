@@ -45,8 +45,9 @@ km listen --apply --apps --speak
 ```
 
 The second command starts a five-minute session. Wait for **Listening** before
-each utterance. Speak the prefix and command together. A pause of around
-600 ms can end the request. **Ctrl+C** interrupts the session. **“Stop
+each utterance. Between turns, capture stays open and audio is discarded.
+With `--speak`, capture closes for replies. Speak the prefix and command together. A pause of around
+520 ms can end the request. **Ctrl+C** interrupts the session. **“Stop
 listening”** ends it when the microphone is active and the phrase is recognized.
 
 | Try saying | What happens with `--apply` |

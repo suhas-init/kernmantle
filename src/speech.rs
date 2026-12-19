@@ -55,7 +55,7 @@ pub fn model_dir() -> PathBuf {
 
 pub fn verify(dir: &Path) -> Result<()> {
     for (name, expected) in FILES {
-        let mut f = File::open(dir.join(name)).with_context(|| {
+        let f = File::open(dir.join(name)).with_context(|| {
             format!(
                 "missing {name} in {} (run scripts/setup or set KM_MODEL_DIR)",
                 dir.display()
@@ -63,7 +63,7 @@ pub fn verify(dir: &Path) -> Result<()> {
         })?;
         ensure!(f.metadata()?.is_file(), "invalid model file {name}");
         let mut hash = Sha256::new();
-        io::copy(&mut f, &mut hash)?;
+        io::copy(&mut io::BufReader::with_capacity(256 * 1024, f), &mut hash)?;
         ensure!(
             format!("{:x}", hash.finalize()) == expected,
             "model checksum failed for {name}"
@@ -84,9 +84,11 @@ impl Engine {
             decoding_method: Some("modified_beam_search".into()),
             max_active_paths: 4,
             hotwords_buf: Some(include_bytes!("vocabulary.txt").to_vec()),
-            hotwords_score: 1.5,
+            hotwords_score: 3.0,
             ..Default::default()
         };
+        // The pinned encoder identifies itself as zipformer2. Avoid a second ONNX session for auto-detection.
+        cfg.model_config.model_type = Some("zipformer2".into());
         cfg.model_config.transducer.encoder = path(0);
         cfg.model_config.transducer.decoder = path(1);
         cfg.model_config.transducer.joiner = path(2);
@@ -104,18 +106,19 @@ impl Engine {
 
     pub fn feed(&self, stream: &OnlineStream, samples: &[f32]) {
         stream.accept_waveform(RATE as i32, samples);
-        while self.0.is_ready(stream) {
+        while !crate::cancelled() && self.0.is_ready(stream) {
             self.0.decode(stream);
         }
     }
 
     pub fn finish(&self, stream: OnlineStream) -> Result<String> {
         // Flush the acoustic lookahead without waiting for another second of real audio.
-        self.feed(&stream, &[0.; RATE as usize]);
+        self.feed(&stream, &[0.; RATE as usize * 3 / 4]);
         stream.input_finished();
-        while self.0.is_ready(&stream) {
+        while !crate::cancelled() && self.0.is_ready(&stream) {
             self.0.decode(&stream);
         }
+        ensure!(!crate::cancelled(), "cancelled");
         let text = self
             .0
             .get_result(&stream)
@@ -141,15 +144,105 @@ impl Engine {
             "expected one utterance of up to {MAX_SECONDS} seconds"
         );
         let stream = self.stream();
-        let samples: Vec<_> = r
-            .samples::<i16>()
-            .map(|s| s.map(|n| n as f32 / 32768.))
-            .collect::<Result<_, _>>()?;
-        for frame in samples.chunks(FRAME) {
-            self.feed(&stream, frame);
+        let mut frame = [0.; FRAME];
+        let mut used = 0;
+        for sample in r.samples::<i16>() {
+            frame[used] = sample? as f32 / 32768.;
+            used += 1;
+            if used == FRAME {
+                self.feed(&stream, &frame);
+                used = 0;
+            }
+        }
+        if used > 0 {
+            self.feed(&stream, &frame[..used]);
         }
         let text = self.finish(stream)?;
         ensure!(!text.is_empty(), "no speech recognized");
         Ok(text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kern::{decide, Decision, Mode};
+    use std::process::Command;
+
+    // Reproduce the synthetic comparison without retaining speech on disk.
+    #[test]
+    #[ignore = "requires FFmpeg with Flite and the pinned English model"]
+    fn synthetic_commands_and_distractors() -> Result<()> {
+        let engine = Engine::load()?;
+        let mut exact = 0;
+        for voice in ["awb", "kal", "rms", "slt"] {
+            let run = |phrase: &str, positive: bool| -> Result<bool> {
+                let filter = format!("flite=text='{phrase}':voice={voice}");
+                let mut cmd = Command::new("ffmpeg");
+                cmd.args(["-v", "error", "-f", "lavfi", "-i", &filter, "-ar", "16000"]);
+                if positive {
+                    cmd.args(["-af", "aresample=16000,adelay=240,apad=pad_dur=0.6"]);
+                }
+                let output = cmd.args(["-f", "s16le", "-"]).output()?;
+                ensure!(
+                    output.status.success() && !output.stdout.is_empty(),
+                    "Flite synthesis failed"
+                );
+                let stream = engine.stream();
+                let samples = output
+                    .stdout
+                    .chunks_exact(2)
+                    .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.)
+                    .collect::<Vec<_>>();
+                for frame in samples.chunks(FRAME) {
+                    engine.feed(&stream, frame);
+                }
+                let text = engine.finish(stream)?;
+                let correct = positive && text == phrase;
+                if !correct {
+                    assert!(
+                        !matches!(
+                            decide(&text, Mode::Live { apps: true }),
+                            Ok(Decision::Execute(_))
+                        ),
+                        "{voice}: {phrase} produced unexpected action for {text}"
+                    );
+                }
+                Ok(correct)
+            };
+            for command in [
+                "computer volume up",
+                "computer turn up the volume",
+                "computer volume down",
+                "computer turn down the volume",
+                "computer open files",
+                "computer open text editor",
+                "computer what time is it",
+                "computer pause music",
+                "stop listening",
+                "computer play music",
+                "computer mute",
+                "computer open calculator and volume down",
+            ] {
+                exact += usize::from(run(command, true)?);
+            }
+            if matches!(voice, "rms" | "slt") {
+                for phrase in [
+                    "computer do not mute",
+                    "computer never play music",
+                    "computer do not open files",
+                    "volume up",
+                    "computer stop the music please",
+                    "open calculator",
+                    "a computer can play music",
+                    "the computer is on mute",
+                ] {
+                    run(phrase, false)?;
+                }
+            }
+        }
+        println!("{exact}/48 exact, 16 distractors rejected");
+        assert!(exact >= 13, "below original synthetic baseline");
+        Ok(())
     }
 }

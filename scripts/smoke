@@ -38,12 +38,17 @@ def test(env):
                   stderr=sp.STDOUT, bufsize=0) as child:
         try:
             wait_for(child, "Listening")
+            recorder = run("pactl", "list", "short", "source-outputs")
+            if not recorder:
+                raise RuntimeError("missing recorder")
             time.sleep(0.5)
             run("paplay", "-d", "test_input", "--latency-msec=40", ROOT / "assets/demo-mute.wav")
             wait_for(child, "Muted.")
             if "Mute: yes" not in run("pactl", "get-sink-mute", "test_output"):
                 raise RuntimeError("server did not mute")
             wait_for(child, "Listening")
+            if run("pactl", "list", "short", "source-outputs") != recorder:
+                raise RuntimeError("recorder changed between turns")
             time.sleep(0.5)
             run("paplay", "-d", "test_input", "--latency-msec=40", ROOT / "assets/demo-stop.wav")
             wait_for(child, "Stopped listening.")
