@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+"""Collect the locked Linux runtime crates' license files for local packages."""
+import json
+from pathlib import Path
+import subprocess
+
+
+def cargo(*args):
+    return subprocess.check_output(["cargo", *args, "--locked", "--offline"], text=True)
+
+
+packages = json.loads(cargo("metadata", "--format-version", "1",
+                            "--filter-platform", "x86_64-unknown-linux-gnu"))["packages"]
+runtime = set(cargo("tree", "--edges", "normal", "--prefix", "none",
+                    "--no-dedupe", "--format", "{p}").splitlines())
+for package in packages:
+    name = f"{package['name']} v{package['version']}"
+    if name not in runtime:
+        continue
+    print(name, package["license"], package["repository"], sep=" · ")
+    folder = Path(package["manifest_path"]).parent
+    for pattern in ("LICENSE*", "LICENCE*", "COPYING*", "NOTICE*"):
+        for file in sorted(folder.glob(pattern)):
+            if file.is_file():
+                print(file.read_text())

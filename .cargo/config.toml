@@ -1,0 +1,7 @@
+# Override the sys crate's automatic network download and TTS-enabled link list.
+# build.rs links only the checksum-pinned ASR distribution from scripts/setup.
+[target.x86_64-unknown-linux-gnu.sherpa-onnx]
+rustc-link-lib = []
+
+[resolver]
+incompatible-rust-versions = "fallback"

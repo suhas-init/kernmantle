@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Black-box live speech test. No physical audio devices or real players."""
+import os
+from pathlib import Path
+import select
+import subprocess as sp
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parent.parent
+KM = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "target/release/km"
+
+
+def wait_for(child, expected, timeout=35):
+    deadline = time.monotonic() + timeout
+    while True:
+        if not select.select([child.stdout], [], [], max(0, deadline - time.monotonic()))[0]:
+            raise TimeoutError(expected)
+        line = child.stdout.readline().decode()
+        if not line:
+            raise RuntimeError(f"km exited before {expected}")
+        print(line.rstrip(), flush=True)
+        if expected in line:
+            return
+
+
+def test(env):
+    def run(*args):
+        return sp.check_output(args, env=env, timeout=15, text=True).strip()
+
+    run("pactl", "set-default-source", "test_mic")
+    run("pactl", "set-default-sink", "test_output")
+    run("pactl", "set-sink-volume", "test_output", "40%")
+    print(run(KM, "doctor"))
+    # Give a separate recorder input and output to avoid feeding back volume changes.
+    with sp.Popen([KM, "listen", "--apply", "--show-text"], env=env, stdout=sp.PIPE,
+                  stderr=sp.STDOUT, bufsize=0) as child:
+        try:
+            wait_for(child, "Listening")
+            time.sleep(0.5)
+            run("paplay", "-d", "test_input", "--latency-msec=40", ROOT / "assets/demo-mute.wav")
+            wait_for(child, "Muted.")
+            if "Mute: yes" not in run("pactl", "get-sink-mute", "test_output"):
+                raise RuntimeError("server did not mute")
+            wait_for(child, "Listening")
+            time.sleep(0.5)
+            run("paplay", "-d", "test_input", "--latency-msec=40", ROOT / "assets/demo-stop.wav")
+            wait_for(child, "Stopped listening.")
+            if child.wait(timeout=5):
+                raise RuntimeError("unexpected km exit code")
+        finally:
+            if child.poll() is None:
+                child.kill()
+
+
+def main():
+    if os.getuid() == 0:
+        sys.exit("Run as a regular user")
+    with tempfile.TemporaryDirectory(prefix="km-") as tmp:
+        socket = Path(tmp) / "native"
+        env = dict(os.environ, HOME=tmp, XDG_CONFIG_HOME=tmp, XDG_RUNTIME_DIR=tmp,
+                   PULSE_RUNTIME_PATH=tmp, PULSE_SERVER=f"unix:{socket}",
+                   PULSE_STATE_PATH=tmp, PULSE_COOKIE=f"{tmp}/cookie",
+                   DBUS_SESSION_BUS_ADDRESS=f"unix:path={tmp}/no-session")
+        args = ["pulseaudio", "-n", "--daemonize=no", "--use-pid-file=no",
+                "--exit-idle-time=-1", "--disable-shm=true",
+                "--load=module-native-protocol-unix",
+                "--load=module-null-sink sink_name=test_input rate=16000 channels=1",
+                "--load=module-null-sink sink_name=test_output rate=16000 channels=1",
+                "--load=module-remap-source master=test_input.monitor source_name=test_mic"]
+        if "KM_TEST_MODULES" in env:
+            args.append("--dl-search-path=" + env["KM_TEST_MODULES"])
+        with sp.Popen(args, env=env, stderr=sp.DEVNULL) as server:
+            try:
+                for _ in range(100):
+                    if socket.exists():
+                        break
+                    if server.poll() is not None:
+                        raise RuntimeError("cannot start private PulseAudio server")
+                    time.sleep(0.05)
+                else:
+                    raise TimeoutError("test socket")
+                time.sleep(0.3)
+                test(env)
+            finally:
+                if server.poll() is None:
+                    server.terminate()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,24 @@
+[package]
+name = "kernmantle"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Local voice commands for the Linux desktop"
+license = "Apache-2.0"
+publish = false
+
+[[bin]]
+name = "km"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+hound = "3.5"
+sherpa-onnx = "=1.13.4"
+sha2 = "0.10"
+ctrlc = { version = "3", features = ["termination"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[profile.release]
+strip = true
+lto = "thin"

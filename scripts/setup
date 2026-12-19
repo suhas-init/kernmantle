@@ -1,0 +1,29 @@
+#!/bin/sh
+# Build-time downloads only. Never called by km.
+set -eu
+cd "$(dirname "$0")/.."
+[ "$(uname -sm)" = "Linux x86_64" ] || { echo "Requires Linux x86_64" >&2; exit 1; }
+base=https://github.com/k2-fsa/sherpa-onnx/releases/download
+mkdir -p .cache
+stage=$(mktemp -d .cache/stage.XXXXXX)
+trap 'rm -rf "$stage"' EXIT
+fetch() {
+    archive=".cache/$2.tar.bz2"
+    if [ ! -f "$archive" ]; then
+        curl -fSL --retry 2 --proto '=https' "$base/$1/$2.tar.bz2" -o "$stage/download"
+        echo "$3  $stage/download" | sha256sum -c -
+        mv "$stage/download" "$archive"
+    else
+        echo "$3  $archive" | sha256sum -c -
+    fi
+}
+native=sherpa-onnx-v1.13.4-linux-x64-static-no-tts-lib
+fetch v1.13.4 "$native" 8ad24470f97e607d603789661ee96da5eef72c3f666a4cb7aa36da2cc1a0faaf
+mkdir -p .cache/speech
+tar xjf "$archive" --strip-components=1 -C .cache/speech "$native/lib"
+model=sherpa-onnx-streaming-zipformer-en-2023-06-26
+fetch asr-models "$model" 639e25b578e9e997131402199419c13a941f8e4e198e2da1ce57dbf5cf401282
+mkdir -p models/en-20230626
+tar xjf "$archive" --strip-components=1 -C models/en-20230626 "$model/tokens.txt" "$model/README.md" \
+  "$model/encoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx" "$model/decoder-epoch-99-avg-1-chunk-16-left-128.onnx" "$model/joiner-epoch-99-avg-1-chunk-16-left-128.int8.onnx"
+cp assets/bpe.vocab models/en-20230626/

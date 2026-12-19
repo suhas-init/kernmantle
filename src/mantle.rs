@@ -1,0 +1,344 @@
+//! Linux adapters. All external arguments originate in enums or validated local
+//! device state. A transcript is never passed to a command interpreter.
+use crate::{
+    cancelled,
+    kern::{Action, App, Media, Permit, Sound},
+};
+use anyhow::{bail, ensure, Context, Result};
+use std::{
+    env, fs,
+    io::Read,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+pub fn binary(name: &str) -> Option<PathBuf> {
+    env::split_paths(&env::var_os("PATH")?)
+        .filter(|p| p.is_absolute())
+        .map(|p| p.join(name))
+        .find(|p| fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
+}
+
+// Audio must connect to one local Unix socket, even if the Pulse client has
+// network defaults. PipeWire's Pulse compatibility service uses the same path.
+fn server() -> Result<String> {
+    if let Ok(s) = env::var("PULSE_SERVER") {
+        ensure!(
+            s.starts_with("unix:/") && !s.contains(char::is_whitespace),
+            "only a local unix:/ Pulse socket is supported"
+        );
+        return Ok(s);
+    }
+    let dir = env::var("XDG_RUNTIME_DIR")
+        .context("no XDG_RUNTIME_DIR; run in a Linux desktop session")?;
+    ensure!(
+        dir.starts_with('/') && !dir.contains(char::is_whitespace),
+        "invalid XDG_RUNTIME_DIR"
+    );
+    Ok(format!("unix:{dir}/pulse/native"))
+}
+
+fn helper(name: &str) -> Result<Command> {
+    let mut command =
+        Command::new(binary(name).with_context(|| format!("{name} missing; run km doctor"))?);
+    command
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .env("LC_ALL", "C");
+    if matches!(name, "pactl" | "parec" | "espeak-ng") {
+        command.env("PULSE_SERVER", server()?);
+    }
+    Ok(command)
+}
+
+pub struct Managed(pub Child);
+impl Drop for Managed {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn run(name: &str, args: &[&str]) -> Result<String> {
+    let mut cmd = helper(name)?;
+    let limit = if name == "espeak-ng" { 10 } else { 3 };
+    ensure!(!cancelled(), "cancelled");
+    let mut child = Managed(
+        cmd.args(args)
+            .stdout(Stdio::piped())
+            .spawn()
+            .with_context(|| format!("cannot start {name}"))?,
+    );
+    let started = Instant::now();
+    loop {
+        ensure!(!cancelled(), "cancelled");
+        if let Some(status) = child.0.try_wait()? {
+            ensure!(
+                status.success(),
+                "{name} failed; check your audio session or active media player with km doctor"
+            );
+            let mut output = String::new();
+            child
+                .0
+                .stdout
+                .take()
+                .unwrap()
+                .take(8192)
+                .read_to_string(&mut output)?;
+            ensure!(output.len() < 8192, "unexpected output from {name}");
+            return Ok(output.trim().into());
+        }
+        ensure!(
+            started.elapsed() < Duration::from_secs(limit),
+            "{name} timed out"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+pub fn source() -> Result<String> {
+    let name = run("pactl", &["get-default-source"])?;
+    validate_name(&name)?;
+    ensure!(
+        !name.ends_with(".monitor"),
+        "select a microphone instead of a playback monitor"
+    );
+    ensure!(
+        run("pactl", &["get-source-mute", &name])? == "Mute: no",
+        "default microphone is muted"
+    );
+    Ok(name)
+}
+
+pub fn record() -> Result<Managed> {
+    let device = source()?;
+    let child = helper("parec")?
+        .args([
+            "--raw",
+            "--rate=16000",
+            "--channels=1",
+            "--format=s16le",
+            "--latency-msec=40",
+            "--process-time-msec=20",
+            "--client-name=Kernmantle",
+            "--device",
+            &device,
+        ])
+        .stdout(Stdio::piped())
+        .spawn()
+        .context("unable to start microphone")?;
+    Ok(Managed(child))
+}
+
+fn validate_name(s: &str) -> Result<()> {
+    ensure!(
+        !s.is_empty()
+            && !s.starts_with('-')
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b)),
+        "unexpected device or player name"
+    );
+    Ok(())
+}
+
+fn sink() -> Result<String> {
+    let name = run("pactl", &["get-default-sink"])?;
+    validate_name(&name)?;
+    Ok(name)
+}
+
+fn levels(output: &str) -> Result<Vec<u32>> {
+    let values = output
+        .split_whitespace()
+        .filter_map(|s| s.strip_suffix('%'))
+        .map(str::parse::<u32>)
+        .collect::<Result<Vec<_>, _>>()?;
+    ensure!(
+        !values.is_empty() && values.len() <= 32,
+        "unrecognized sink volume"
+    );
+    Ok(values)
+}
+
+fn next_levels(current: &[u32], up: bool) -> Result<Vec<u32>> {
+    ensure!(
+        current.iter().all(|&p| p <= 100),
+        "output above 100%; lower it manually first"
+    );
+    Ok(current
+        .iter()
+        .map(|&p| {
+            if up {
+                (p + 5).min(100)
+            } else {
+                p.saturating_sub(5)
+            }
+        })
+        .collect())
+}
+
+pub fn output_status() -> Result<String> {
+    let name = sink()?;
+    let v = levels(&run("pactl", &["get-sink-volume", &name])?)?;
+    let m = run("pactl", &["get-sink-mute", &name])?;
+    Ok(format!("{v:?}% · {m}"))
+}
+
+fn sound(change: Sound) -> Result<String> {
+    let target = sink()?;
+    match change {
+        Sound::Mute | Sound::Unmute => {
+            let mute = change == Sound::Mute;
+            run(
+                "pactl",
+                &["set-sink-mute", &target, if mute { "1" } else { "0" }],
+            )?;
+            let result = run("pactl", &["get-sink-mute", &target])?;
+            ensure!(
+                result == if mute { "Mute: yes" } else { "Mute: no" },
+                "mute state unverified"
+            );
+            Ok(if mute { "Muted." } else { "Unmuted." }.into())
+        }
+        Sound::Louder | Sound::Quieter => {
+            let read = || levels(&run("pactl", &["get-sink-volume", &target])?);
+            let wanted = next_levels(&read()?, change == Sound::Louder)?;
+            let values: Vec<_> = wanted.iter().map(|p| format!("{p}%")).collect();
+            let mut args = vec!["set-sink-volume", target.as_str()];
+            args.extend(values.iter().map(String::as_str));
+            run("pactl", &args)?;
+            ensure!(read()? == wanted, "volume changed but verification failed");
+            Ok(format!("Volume {} percent.", wanted.iter().max().unwrap()))
+        }
+    }
+}
+
+fn player(action: Media) -> Result<String> {
+    let players = run("playerctl", &["--list-all"])?;
+    ensure!(
+        players.lines().count() == 1,
+        "expected exactly one media player"
+    );
+    validate_name(&players)?;
+    let verb = match action {
+        Media::Play => "play",
+        Media::Pause => "pause",
+        Media::Next => "next",
+        Media::Previous => "previous",
+    };
+    run("playerctl", &["--player", &players, verb])?;
+    if matches!(action, Media::Play | Media::Pause) {
+        let expected = if action == Media::Play {
+            "Playing"
+        } else {
+            "Paused"
+        };
+        for _ in 0..3 {
+            if run("playerctl", &["--player", &players, "status"])? == expected {
+                return Ok(format!("{expected}."));
+            }
+            thread::sleep(Duration::from_millis(80));
+        }
+        bail!("player state unverified");
+    }
+    Ok(format!("Sent {verb} to the player."))
+}
+
+pub const APPS: [App; 5] = [
+    App::Calculator,
+    App::Files,
+    App::Editor,
+    App::Firefox,
+    App::Terminal,
+];
+
+pub fn app_path(app: App) -> Option<&'static str> {
+    let paths: &[&str] = match app {
+        App::Firefox => &["/usr/bin/firefox-esr", "/usr/bin/firefox"],
+        App::Calculator => &[
+            "/usr/bin/gnome-calculator",
+            "/usr/bin/kcalc",
+            "/usr/bin/galculator",
+        ],
+        App::Terminal => &[
+            "/usr/bin/gnome-terminal",
+            "/usr/bin/xfce4-terminal",
+            "/usr/bin/konsole",
+            "/usr/bin/xterm",
+        ],
+        App::Files => &["/usr/bin/nautilus", "/usr/bin/thunar", "/usr/bin/dolphin"],
+        App::Editor => &[
+            "/usr/bin/gnome-text-editor",
+            "/usr/bin/gedit",
+            "/usr/bin/mousepad",
+            "/usr/bin/kate",
+        ],
+    };
+    paths.iter().copied().find(|p| Path::new(p).is_file())
+}
+
+fn launch(app: App) -> Result<String> {
+    ensure!(
+        env::var_os("DISPLAY").is_some() || env::var_os("WAYLAND_DISPLAY").is_some(),
+        "no desktop session"
+    );
+    let path = app_path(app).context("approved application not installed")?;
+    let mut child = Command::new(path)
+        .current_dir("/")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    thread::sleep(Duration::from_millis(100));
+    if let Some(status) = child.try_wait()? {
+        ensure!(status.success(), "application exited with {status}");
+    } else {
+        thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
+    Ok(format!("Launch requested for {app:?}."))
+}
+
+pub fn speak(reply: &str) -> Result<()> {
+    run("espeak-ng", &["-s", "165", "--", reply])?;
+    Ok(())
+}
+
+pub fn execute(permit: Permit) -> Result<String> {
+    ensure!(!cancelled(), "cancelled");
+    match permit.consume() {
+        Action::Time => Ok(chrono::Local::now().format("It is %H:%M.").to_string()),
+        Action::Date => Ok(chrono::Local::now()
+            .format("Today is %A, %B %-d.")
+            .to_string()),
+        Action::Open(app) => launch(app),
+        Action::Volume(change) => sound(change),
+        Action::Player(change) => player(change),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn volume_is_bounded() {
+        let s = "Volume: front-left: 65536 / 100% / 0.0 dB, front-right: 1310 / 2% / -1 dB";
+        let v = levels(s).unwrap();
+        assert_eq!(next_levels(&v, true).unwrap(), [100, 7]);
+        assert_eq!(next_levels(&v, false).unwrap(), [95, 0]);
+        assert!(next_levels(&[105], true).is_err());
+        assert!(levels("balance 0").is_err());
+    }
+
+    #[test]
+    fn reject_external_options() {
+        for s in ["--help", "", "one\ntwo", "$SHELL", "bad;id", "a,b", "*"] {
+            assert!(validate_name(s).is_err());
+        }
+        assert!(validate_name("alsa_output.pci-1.analog-stereo").is_ok());
+    }
+}

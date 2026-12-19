@@ -1,0 +1,42 @@
+#!/bin/sh
+# Personal, unsigned development build for Debian 13 amd64.
+set -eu
+umask 022
+cd "$(dirname "$0")/.."
+cargo build --locked --release --offline
+mkdir -p dist
+root=$(mktemp -d dist/build.XXXXXX)
+trap 'rm -rf "$root"' EXIT
+chmod 755 "$root"
+model="$root/usr/share/kernmantle/en"
+docs="$root/usr/share/doc/kernmantle"
+install -d "$root/DEBIAN" "$root/usr/bin" "$model" "$docs"
+install -m755 target/release/km "$root/usr/bin/"
+for f in encoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx \
+         decoder-epoch-99-avg-1-chunk-16-left-128.onnx \
+         joiner-epoch-99-avg-1-chunk-16-left-128.int8.onnx \
+         tokens.txt bpe.vocab README.md; do
+    install -m644 "models/en-20230626/$f" "$model/"
+done
+install -m644 LICENSE README.md docs/*.md docs/licenses/*.txt "$docs/"
+cat docs/THIRD_PARTY.md LICENSE > "$docs/copyright"
+scripts/rust-licenses > "$docs/rust-licenses.txt"
+cat > "$root/DEBIAN/control" <<CONTROL
+Package: kernmantle
+Version: 0.1.0~alpha1
+Architecture: amd64
+Maintainer: Kernmantle contributors <noreply@users.noreply.github.com>
+Section: utils
+Priority: optional
+Installed-Size: $(du -sk "$root/usr" | cut -f1)
+Depends: libc6 (>= 2.39), libstdc++6 (>= 12), libgcc-s1, pulseaudio-utils
+Recommends: playerctl, espeak-ng
+Description: Offline English voice commands for the Linux desktop
+ Foreground voice assistant with a local English model, preview mode,
+ explicit desktop permissions and no autostart. Development preview.
+CONTROL
+unset KM_MODEL_DIR
+"$root/usr/bin/km" demo
+file=kernmantle_0.1.0~alpha1_amd64.deb
+dpkg-deb --root-owner-group -Zxz -z3 --threads-max=2 --build "$root" "dist/$file"
+(cd dist && sha256sum "$file" > "$file.sha256")

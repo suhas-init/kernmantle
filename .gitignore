@@ -1,0 +1,12 @@
+/target/
+/.cache/
+/dist/
+/models/
+*.deb
+*.wav
+*.pcm
+*.raw
+.env
+.env.*
+*.log
+!assets/demo-*.wav
