@@ -167,3 +167,33 @@ pub fn list(machine: bool) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kern::{decide, App, Mode};
+    use std::{hint::black_box, time::Instant};
+
+    #[test]
+    fn measure_local_resolution() {
+        let n = 10000;
+        let start = Instant::now();
+        for _ in 0..n {
+            black_box(
+                decide(
+                    black_box("computer open firefox and mute"),
+                    Mode::Live { apps: true },
+                )
+                .unwrap(),
+            );
+        }
+        let parse = start.elapsed() / n;
+        let start = Instant::now();
+        for _ in 0..n {
+            black_box(mantle::app_path(black_box(App::Firefox)));
+        }
+        let resolution = start.elapsed() / n;
+        eprintln!("mean parse {parse:?}, mean fixed lookup {resolution:?}");
+        assert!(decide("computer open unknown", Mode::Live { apps: true }).is_err());
+    }
+}
