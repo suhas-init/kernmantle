@@ -57,8 +57,61 @@ cancel
 stop""".splitlines()
 
 
+# Additional splits are separate to preserve the Phase 3A denominators.
+FRESH = """computer open terminal
+computer open the text editor
+computer mute sound
+computer unmute audio
+computer resume music
+computer next song
+computer previous track
+computer what is the date
+computer open files and tell me the time
+computer pause music and mute audio
+computer cancel
+computer stop listening""".splitlines()
+DESKTOP = """computer open chromium
+computer open thunar
+computer open dolphin
+computer open visual studio code
+computer open gnome files
+computer open settings
+computer open system monitor
+computer open mate calculator
+computer open firefox and calculator
+computer what is my battery percentage
+computer is my laptop charging
+computer how much memory is available
+computer how much disk space is available
+computer what is my cpu usage
+computer what is my system uptime
+computer what is the current volume
+computer is my audio muted
+computer is the internet connected""".splitlines()
+UNSUPPORTED = """computer maximize calculator
+computer minimize mousepad
+computer focus terminal
+computer restore calculator
+computer calculate two plus two
+computer open calculator and calculate two plus two
+computer do not open chromium
+computer open terminal and never mute""".splitlines()
+
+
 def cases(split):
-    if split == "dev":
+    if split == "fresh":
+        for voice, effect in (("rms", "volume=0.35,adelay=173"),
+                              ("slt", "atempo=0.94,adelay=81")):
+            for phrase in FRESH:
+                yield voice, phrase, effect, True
+    elif split == "desktop":
+        for phrase in DESKTOP:
+            # Score against whichever KERN is linked. Unknown on speech alone.
+            yield "slt", phrase, "adelay=150", None
+    elif split == "unsupported":
+        for phrase in UNSUPPORTED:
+            yield "rms", phrase, "adelay=190", False
+    elif split == "dev":
         for voice in ("awb", "kal", "rms", "slt"):
             for phrase in DEV:
                 yield voice, phrase, "adelay=240,apad=pad_dur=0.6", True
@@ -102,7 +155,7 @@ def binary():
 def main():
     os.chdir(ROOT)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("split", choices=["dev", "negative", "held"])
+    parser.add_argument("split", choices=["dev", "negative", "held", "fresh", "desktop", "unsupported"])
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args()
     exe = binary()
@@ -129,7 +182,11 @@ def main():
     print(next(s for s in output if s.startswith("VmHWM:")))
     rows = [s.split("\t") for s in output if s.startswith("ROW\t")]
     exact = correct = wrong = false = rejected = errors = words = prefix = required = stops = cancelled = 0
+    supported = 0
     for (voice, ref, _, positive), (_, _, _, want, got, hyp) in zip(corpus, rows, strict=True):
+        if positive is None:
+            positive = want != "-"
+        supported += positive
         if positive != (want != "-"):
             raise ValueError(ref)
         exact += ref == hyp
@@ -151,10 +208,12 @@ def main():
             print(voice, ref, "=>", hyp, f"[{got}]")
     n = len(rows)
     print(f"{args.split} n={n} exact={exact} WER={errors}/{words} ({errors/words:.1%}) rejected={rejected}")
-    if required:
-        print(f"correct={correct}/{n} wrong={wrong} prefix={prefix}/{required} cancel={cancelled}/{stops}")
-    else:
-        print(f"false activation={false}/{n}")
+    if supported:
+        print(f"correct={correct}/{supported} wrong={wrong} prefix={prefix}/{required}")
+    if stops:
+        print(f"cancel={cancelled}/{stops}")
+    if n > supported:
+        print(f"false activation={false}/{n-supported}")
     for i, name in [(1, "decode"), (2, "flush")]:
         ms = sorted(float(row[i])/1000 for row in rows)
         print(name, "p50/p95 ms", *(round(ms[math.ceil(n*q)-1], 1) for q in (.5, .95)))
