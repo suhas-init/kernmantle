@@ -17,7 +17,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-const PREROLL: usize = 6;
+// Vowel confirmation can follow an unvoiced onset by over 240 ms.
+const PREROLL: usize = 10;
+const FRESH: Duration = Duration::from_millis(400);
 const END: usize = 13;
 const MAX: usize = MAX_SECONDS as usize * RATE as usize / FRAME;
 
@@ -95,6 +97,10 @@ impl Gate {
     }
 }
 
+fn primed(start: &mut Option<Instant>, captured: Instant) -> bool {
+    captured.duration_since(*start.get_or_insert(captured)) >= FRESH
+}
+
 type Frame = (Instant, [f32; FRAME]);
 
 // Stop on a partial read or full queue. Dropping frames could erase a
@@ -123,6 +129,7 @@ pub struct Capture {
     recv: Receiver<Frame>,
     accepting: Arc<AtomicBool>,
     failed: Arc<AtomicBool>,
+    synchronized: bool,
 }
 
 impl Capture {
@@ -143,21 +150,83 @@ impl Capture {
             recv,
             accepting,
             failed,
+            synchronized: false,
         })
     }
 
     pub fn listen(&mut self, engine: &Engine, deadline: Instant) -> Result<Option<String>> {
-        // Never carry audio from an earlier action into a new request, including
-        // a frame whose read straddles the turn boundary.
+        // Native inference can stall longer than a frame. Keep checking
+        // timestamps, gating and draining the recorder independently. A
+        // bounded FIFO absorbs a pre-roll burst plus 12 live frames.
+        let (tx, rx) = sync_channel::<[f32; FRAME]>(PREROLL + 12);
+        let abort = AtomicBool::new(false);
+        let result = thread::scope(|scope| -> Result<_> {
+            let stop = &abort;
+            let worker = scope.spawn(move || {
+                let stream = engine.stream();
+                for frame in rx {
+                    if stop.load(Ordering::Acquire) || cancelled() || Instant::now() >= deadline {
+                        break;
+                    }
+                    engine.feed(&stream, &frame);
+                }
+                stream
+            });
+            let turn = self.collect(deadline, &tx);
+            self.accepting.store(false, Ordering::Release);
+            if !matches!(turn, Ok(Some(_))) {
+                abort.store(true, Ordering::Release);
+            }
+            drop(tx);
+            let stream = worker
+                .join()
+                .map_err(|_| anyhow::anyhow!("speech worker failed"))?;
+            // A cancellation can close the worker just before try_send.
+            if cancelled() || Instant::now() >= deadline {
+                return Ok((stream, None));
+            }
+            Ok((stream, turn?))
+        })?;
+        let (stream, Some((end, zeros))) = result else {
+            return Ok(None);
+        };
+        if cancelled() || Instant::now() >= deadline {
+            return Ok(None);
+        }
+        ensure!(
+            end.elapsed() < FRESH,
+            "speech decoder fell behind; no action taken"
+        );
+        let text = engine.finish_after_silence(stream, zeros);
+        if cancelled() || Instant::now() >= deadline {
+            return Ok(None);
+        }
+        ensure!(
+            !self.failed.load(Ordering::Acquire),
+            "microphone disconnected or overran; no action taken"
+        );
+        Ok(Some(text?))
+    }
+
+    fn collect(
+        &mut self,
+        deadline: Instant,
+        tx: &std::sync::mpsc::SyncSender<[f32; FRAME]>,
+    ) -> Result<Option<(Instant, usize)>> {
+        let send = |frame| {
+            tx.try_send(frame)
+                .map_err(|_| anyhow::anyhow!("speech worker overran or stopped; no action taken"))
+        };
+        // Never accept a read straddling a turn boundary.
         let resume = Instant::now();
         self.accepting.store(true, Ordering::Release);
         let mut pre = VecDeque::with_capacity(PREROLL + 1);
         let mut gate = Gate::default();
-        let stream = engine.stream();
         let mut last = Instant::now();
         let mut ready = false;
+        let mut startup = None;
         while !cancelled() && Instant::now() < deadline {
-            let (captured, samples) = match self.recv.recv_timeout(Duration::from_millis(40)) {
+            let (captured, samples) = match self.recv.recv_timeout(Duration::from_millis(80)) {
                 Ok(pair) => pair,
                 Err(RecvTimeoutError::Timeout) if last.elapsed() < Duration::from_secs(4) => {
                     continue
@@ -168,14 +237,27 @@ impl Capture {
                 !self.failed.load(Ordering::Acquire),
                 "microphone disconnected or overran; no action taken"
             );
-            if captured < resume || (!ready && captured.elapsed() >= Duration::from_millis(400)) {
+            if captured < resume {
+                continue;
+            }
+            if !ready && captured.elapsed() >= FRESH {
+                startup = None;
                 continue;
             }
             last = Instant::now();
             ensure!(
-                captured.elapsed() < Duration::from_millis(400),
+                captured.elapsed() < FRESH,
                 "stale microphone data; closing session"
             );
+            // A new Pulse stream can deliver a short burst and then stall.
+            // Require a full freshness window of on-time frames before
+            // inviting speech. Do not prime again between live turns.
+            if !self.synchronized {
+                if !primed(&mut startup, captured) {
+                    continue;
+                }
+                self.synchronized = true;
+            }
             if !ready {
                 eprintln!("Listening · say “computer” then a command, or “stop listening”");
                 ready = true;
@@ -190,25 +272,14 @@ impl Capture {
                 }
                 State::Start => {
                     for frame in pre.drain(..) {
-                        engine.feed(&stream, &frame);
+                        send(frame)?;
                     }
-                    engine.feed(&stream, &samples);
+                    send(samples)?;
                 }
-                State::Audio => engine.feed(&stream, &samples),
+                State::Audio => send(samples)?,
                 State::End => {
-                    self.accepting.store(false, Ordering::Release);
-                    // Count only complete all-zero frames, including this
-                    // last quiet frame. Forward it even if it is nonzero.
-                    engine.feed(&stream, &samples);
-                    let text = engine.finish_after_silence(stream, gate.trailing_zeros)?;
-                    ensure!(
-                        !self.failed.load(Ordering::Acquire),
-                        "microphone disconnected or overran; no action taken"
-                    );
-                    if cancelled() || Instant::now() >= deadline {
-                        return Ok(None);
-                    }
-                    return Ok(Some(text));
+                    send(samples)?;
+                    return Ok(Some((captured, gate.trailing_zeros)));
                 }
                 State::Clipped => bail!("microphone clipping; reduce input level"),
                 State::Overlong => bail!("too much continuous sound; no action taken"),
@@ -221,6 +292,17 @@ impl Capture {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn startup_burst_does_not_signal_readiness() {
+        let t = Instant::now();
+        let mut start = None;
+        for _ in 0..12 {
+            assert!(!primed(&mut start, t));
+        }
+        assert!(!primed(&mut start, t + Duration::from_millis(399)));
+        assert!(primed(&mut start, t + FRESH));
+    }
+
     fn tone(level: f32) -> [f32; FRAME] {
         std::array::from_fn(|i| level * (i as f32 * 0.08).sin())
     }
