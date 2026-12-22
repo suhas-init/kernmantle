@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import runpy
+import subprocess
 import time
 
 root = Path(__file__).resolve().parents[1]
@@ -21,7 +22,7 @@ def observe(child, expected, timeout=35):
     wait(child, expected, timeout)
     now = time.monotonic()
     if not times:
-        children = Path(f"/proc/{child.pid}/task/{child.pid}/children").read_text().split()
+        children = subprocess.check_output(["ps", "--ppid", str(child.pid), "-o", "pid="], text=True).split()
         pids = [child.pid, *children]
         start = sum(map(ticks, pids))
         time.sleep(5)
