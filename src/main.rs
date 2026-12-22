@@ -41,12 +41,14 @@ or Ctrl+C. No automatic startup. Sessions expire after five minutes (30s with
 --once). --apps permits launching installed apps, which may use the network.";
 
 const COMMANDS: &str = "Begin with “computer”, e.g. “computer open calculator and volume down”.
-Use one or two different types of action per utterance.
+Use one or two different types of action, or “open Firefox and calculator”.
 
   Clock     what time is it · what is the date
   Sound     volume up · volume down · mute · unmute
   Media     play music · resume music · pause music · next track · previous track
   Apps      open calculator · open Firefox · open files · open terminal · open text editor
+            open Chromium · open Dolphin · open Thunar · open MATE calculator
+            open calendar · open settings · open VLC · see km apps for installed targets
   Status    battery · memory · disk · cpu · uptime · volume · network
   Stop      stop listening · cancel · stop (no prefix required)
 
@@ -64,7 +66,9 @@ fn doctor() -> Result<()> {
     let dir = speech::model_dir();
     check(
         "English model",
-        speech::verify(&dir).map(|_| "checksums match".into()),
+        speech::verify(&dir)
+            .map(|_| "checksums match".into())
+            .map_err(|_| anyhow::anyhow!("missing or invalid model, check scripts/setup")),
     );
     check(
         "recorder",
@@ -116,11 +120,17 @@ fn respond(text: &str, mode: Mode, speak: bool, show: bool) -> Result<bool> {
             println!("Preview · {}", names.join(" → "));
         }
         Decision::Execute(permits) => {
-            let mut replies = Vec::new();
-            for permit in permits {
-                let reply = mantle::execute(permit)?;
+            let result = mantle::plan(permits);
+            let replies = result.completed;
+            for reply in &replies {
                 println!("{reply}");
-                replies.push(reply);
+            }
+            if let Some(err) = result.failure {
+                return Err(err.context(format!(
+                    "completed {} of {} steps; stopped without rollback",
+                    replies.len(),
+                    result.total
+                )));
             }
             if speak {
                 mantle::speak(&replies.join(" "))
@@ -252,7 +262,7 @@ fn main() -> Result<()> {
             desktop::doctor(rest == ["--json"])
         }
         "apps" if rest.is_empty() || rest == ["--json"] => desktop::apps::list(!rest.is_empty()),
-        "status" if rest.len() == 1 => println!("{}", mantle::execute(kern::status(&rest[0])?)?),
+        "status" if rest.len() == 1 => println!("{}", mantle::status(&rest[0])?),
         "demo" if rest.is_empty() => demo()?,
         "listen" => listen(rest)?,
         "wav" if rest.len() == 1 || (rest.len() == 2 && rest[1] == "--show-text") => {

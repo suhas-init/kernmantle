@@ -336,7 +336,7 @@ mod tests {
         for case in if native {
             vec!["basic"]
         } else {
-            vec!["basic", "disabled", "password"]
+            vec!["basic", "disabled", "password", "ambiguous", "stale"]
         } {
             let child = Managed(
                 if native {
@@ -349,7 +349,21 @@ mod tests {
                 .unwrap(),
             );
             let exe = fs::read_link(format!("/proc/{}/exe", child.0.id())).unwrap();
-            thread::sleep(Duration::from_millis(1500));
+            for _ in 0..50 {
+                if bus::bounded(1000, async {
+                    let b = bus::a11y(&bus::session().await?).await?;
+                    ensure!(
+                        find(&b, &exe).await?.pid == child.0.id(),
+                        "missing test app"
+                    );
+                    Ok(())
+                })
+                .is_ok()
+                {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
             let inspect = || calculator("inspect", &["--app".into(), "calculator".into()]).unwrap();
             let apply = || {
                 calculator(
@@ -378,14 +392,13 @@ mod tests {
                 assert!(test(apply()).unwrap_err().to_string().contains("display"));
             } else {
                 let err = test(apply()).unwrap_err().to_string();
-                assert!(
-                    err.contains(if case == "password" {
-                        "sensitive"
-                    } else {
-                        "disabled"
-                    }),
-                    "{err}"
-                );
+                let reason = match case {
+                    "password" => "sensitive",
+                    "ambiguous" => "ambiguous",
+                    "stale" => "target changed",
+                    _ => "disabled",
+                };
+                assert!(err.contains(reason), "{err}");
             }
         }
     }

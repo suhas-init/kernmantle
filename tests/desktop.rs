@@ -84,3 +84,26 @@ fn local_counters_and_strict_status() {
         }
     }
 }
+
+#[test]
+fn unsupported_or_missing_permissions_fail_closed() {
+    for args in [
+        &["window", "focus", "--app", "mousepad"][..],
+        &["window", "close", "--app", "mousepad", "--apps", "--apply"],
+        &[
+            "window", "maximize", "--app", "mousepad", "--apps", "--apply",
+        ],
+        &["window", "focus", "--app", "arbitrary", "--apps", "--apply"],
+        &["inspect", "--app", "browser"],
+        &["calculate", "--apps", "--apply"],
+        &["apps", "--apply"],
+    ] {
+        let output = km()
+            .env("XDG_SESSION_TYPE", "wayland")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+    }
+}

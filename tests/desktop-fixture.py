@@ -25,6 +25,11 @@ def pressed(button):
     else:
         text += "+" if label == "add" else label
     buffer.set_text(text)
+    if sys.argv[1] == "stale" and text == "2":
+        button.destroy()
+        replacement = Gtk.Button(label="2")
+        panel.attach(replacement, 0, 0, 1, 1)
+        replacement.show()
 
 
 for index, key in enumerate(["2", "add", "result"]):
@@ -33,6 +38,8 @@ for index, key in enumerate(["2", "add", "result"]):
     panel.attach(control, index, 0, 1, 1)
     if sys.argv[1] == "disabled" and index == 1:
         control.set_sensitive(False)
+if sys.argv[1] == "ambiguous":
+    panel.attach(Gtk.Button(label="2"), 3, 0, 1, 1)
 if sys.argv[1] == "password":
     entry = Gtk.Entry()
     entry.set_visibility(False)

@@ -146,6 +146,9 @@ pub enum Decision {
 pub struct Permit(Action);
 
 impl Permit {
+    pub fn action(&self) -> Action {
+        self.0
+    }
     pub fn consume(self) -> Action {
         self.0
     }
@@ -180,17 +183,22 @@ pub fn decide(text: &str, mode: Mode) -> Result<Decision> {
     if matches!(mode, Mode::Live { .. }) {
         ensure!(prefixed.is_some(), "say 'computer' before the command");
     }
-    let actions = body
-        .split(" and ")
-        .map(parse_clause)
-        .collect::<Result<Vec<_>>>()?;
-    ensure!(actions.len() <= 2, "at most two actions per request");
-    if let [a, b] = actions.as_slice() {
-        ensure!(
-            std::mem::discriminant(a) != std::mem::discriminant(b),
-            "give one command of each kind at a time"
-        );
-    }
+    let actions = if body == "open firefox and calculator" {
+        vec![Action::Open(App::Firefox), Action::Open(App::Calculator)]
+    } else {
+        let actions = body
+            .split(" and ")
+            .map(parse_clause)
+            .collect::<Result<Vec<_>>>()?;
+        ensure!(actions.len() <= 2, "at most two actions per request");
+        if let [a, b] = actions.as_slice() {
+            ensure!(
+                std::mem::discriminant(a) != std::mem::discriminant(b),
+                "give one command of each kind at a time"
+            );
+        }
+        actions
+    };
     match mode {
         Mode::Preview => Ok(Decision::Preview(actions)),
         Mode::Live { apps } => {
@@ -278,6 +286,27 @@ pub fn window(args: &[String]) -> Result<WindowPermit> {
 mod tests {
     use super::*;
     const LIVE: Mode = Mode::Live { apps: false };
+    #[test]
+    fn only_fixed_pair_is_permitted() {
+        let pair = "computer open firefox and calculator";
+        assert!(decide(pair, LIVE).is_err());
+        let mode = Mode::Live { apps: true };
+        assert!(matches!(decide(pair,mode),Ok(Decision::Execute(p)) if p.len()==2));
+        for invalid in [
+            "open firefox and calculator",
+            "computer open firefox and terminal",
+            "computer open foo",
+            "computer open firefox and calculator and mute",
+            "computer open firefox and open calculator",
+        ] {
+            assert!(decide(invalid, mode).is_err());
+        }
+        for a in crate::mantle::APPS {
+            assert!(
+                matches!(decide(Action::Open(a).label(),Mode::Preview),Ok(Decision::Preview(p)) if p==[Action::Open(a)])
+            );
+        }
+    }
 
     #[test]
     fn refuse_whole_unsafe_plans() {

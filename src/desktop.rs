@@ -39,9 +39,16 @@ fn socket(key: &str, default: &str) -> State {
         };
         path = PathBuf::from(base).join(path);
     }
-    match UnixStream::connect(path) {
+    match bus::bounded(250, async {
+        Ok(async_io::Async::<UnixStream>::connect(path).await?)
+    }) {
         Ok(_) => Available,
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => PermissionRequired,
+        Err(e)
+            if e.downcast_ref::<std::io::Error>()
+                .is_some_and(|io| io.kind() == std::io::ErrorKind::PermissionDenied) =>
+        {
+            PermissionRequired
+        }
         Err(_) => Unavailable,
     }
 }
@@ -55,6 +62,21 @@ async fn services(r: &mut Report) -> Result<()> {
     let c = bus::session().await?;
     let names = bus::names(&c).await?;
     r.insert("session_bus", Available);
+    for (key, owner) in [
+        ("gnome", "org.gnome.Shell"),
+        ("plasma", "org.kde.plasmashell"),
+        ("cinnamon", "org.Cinnamon"),
+        ("xfce", "org.xfce.SessionManager"),
+    ] {
+        r.insert(
+            key,
+            if names.iter().any(|s| s == owner) {
+                Available
+            } else {
+                Unknown
+            },
+        );
+    }
     let has = |s: &str| names.iter().any(|n| n == s);
     r.insert(
         "mpris",
@@ -131,6 +153,10 @@ pub fn doctor(machine: bool) {
     r.insert("pipewire_socket", socket("PIPEWIRE_REMOTE", "pipewire-0"));
     r.insert("pulse_output", present(mantle::output_status().is_ok()));
     for key in [
+        "gnome",
+        "plasma",
+        "cinnamon",
+        "xfce",
         "session_bus",
         "accessibility_bus",
         "at_spi",
