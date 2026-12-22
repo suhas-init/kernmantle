@@ -38,6 +38,22 @@ class Playback:
 playback = Playback()
 
 
+def children(pid):
+    return subprocess.check_output(["ps", "--ppid", str(pid), "-o", "pid="], text=True).split()
+
+
+def rss(pid):
+    fields = Path(f"/proc/{pid}/status").read_text().splitlines()
+    return int(next(line for line in fields if line.startswith("VmRSS:")).split()[1])
+
+
+def server_pid():
+    # Private server is a sibling of km in the isolated smoke harness.
+    server, = subprocess.check_output(
+        ["pgrep", "-P", str(os.getpid()), "-x", "pulseaudio"], text=True).split()
+    return server
+
+
 def observe(child, expected, timeout=35):
     if expected in ("Muted.", "Stopped listening."):
         wait(child, "Heard:", timeout)
@@ -45,18 +61,21 @@ def observe(child, expected, timeout=35):
     wait(child, expected, timeout)
     now = time.monotonic()
     if not times:
-        children = subprocess.check_output(["ps", "--ppid", str(child.pid), "-o", "pid="], text=True).split()
-        pids = [child.pid, *children]
+        pids = [child.pid, *children(child.pid)]
+        server = server_pid()
+        server_start = ticks(server)
         start = sum(map(ticks, pids))
         time.sleep(5)
         elapsed = time.monotonic() - now
         used = (sum(map(ticks, pids))-start) / os.sysconf("SC_CLK_TCK")
         print(f"Idle km + recorder {used/elapsed:.2%} of one core")
-        for line in Path(f"/proc/{child.pid}/status").read_text().splitlines():
-            if line.startswith("VmHWM:"):
-                print("km", line)
+        total = used + (ticks(server)-server_start) / os.sysconf("SC_CLK_TCK")
+        print(f"Idle including private server {total/elapsed:.2%}")
+        print(f"Idle RSS KiB km + recorder {sum(map(rss,pids))}, including server {sum(map(rss,[*pids,server]))}")
     elif expected == "Listening":
         print(f"Turnaround {(now-times[-1])*1000:.0f} ms")
+        active = sum(map(rss, [child.pid, *children(child.pid)]))
+        print(f"Second prompt RSS KiB km + recorder {active}, including server {active + rss(server_pid())}")
     times.append(now)
 
 
