@@ -743,6 +743,7 @@ dependencies = [
  "sha2",
  "sherpa-onnx",
  "x11rb",
+ "x11rb-protocol",
  "zbus",
 ]
 
