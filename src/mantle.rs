@@ -262,7 +262,7 @@ fn player(action: Media) -> Result<String> {
 
 pub const APPS: [App; 17] = [
     App::Chromium,
-    App::Nautilus,
+    App::FileManager,
     App::Dolphin,
     App::Thunar,
     App::Code,
@@ -281,9 +281,15 @@ pub const APPS: [App; 17] = [
 ];
 
 pub fn app_path(app: App) -> Option<&'static str> {
+    resolve_app(app, |p| {
+        fs::metadata(Path::new(p)).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    })
+}
+
+fn resolve_app(app: App, installed: impl Fn(&str) -> bool) -> Option<&'static str> {
     let paths: &[&str] = match app {
         App::Chromium => &["/usr/bin/chromium", "/usr/bin/chromium-browser"],
-        App::Nautilus => &["/usr/bin/nautilus"],
+        App::Files => &["/usr/bin/nautilus"],
         App::Dolphin => &["/usr/bin/dolphin"],
         App::Thunar => &["/usr/bin/thunar"],
         App::Code => &["/usr/bin/code"],
@@ -315,7 +321,7 @@ pub fn app_path(app: App) -> Option<&'static str> {
             "/usr/bin/konsole",
             "/usr/bin/xterm",
         ],
-        App::Files => &["/usr/bin/nautilus", "/usr/bin/thunar", "/usr/bin/dolphin"],
+        App::FileManager => &["/usr/bin/nautilus", "/usr/bin/thunar", "/usr/bin/dolphin"],
         App::Editor => &[
             "/usr/bin/gnome-text-editor",
             "/usr/bin/gedit",
@@ -323,9 +329,12 @@ pub fn app_path(app: App) -> Option<&'static str> {
             "/usr/bin/kate",
         ],
     };
-    paths.iter().copied().find(|p| {
-        fs::metadata(Path::new(p)).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-    })
+    let mut found = paths.iter().copied().filter(|p| installed(p));
+    let first = found.next()?;
+    if app == App::FileManager && found.next().is_some() {
+        return None;
+    }
+    Some(first)
 }
 
 // Launching many persistent GUI processes must not grow an unbounded
@@ -334,7 +343,7 @@ static RUNNING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize:
 const MAX_CHILDREN: usize = 8;
 fn launch(app: App) -> Result<String> {
     ensure!(crate::desktop::graphical(), "no desktop session");
-    let path = app_path(app).context("approved application not installed")?;
+    let path = app_path(app).context("approved application not installed or ambiguous")?;
     ensure!(!cancelled(), "cancelled");
     ensure!(
         RUNNING.load(std::sync::atomic::Ordering::Relaxed) < MAX_CHILDREN,
@@ -384,7 +393,10 @@ pub fn speak(reply: &str) -> Result<()> {
 fn preflight(action: Action) -> Result<()> {
     match action {
         Action::Open(a) => {
-            ensure!(app_path(a).is_some(), "approved application not installed");
+            ensure!(
+                app_path(a).is_some(),
+                "approved application not installed or ambiguous"
+            );
             ensure!(crate::desktop::graphical(), "no desktop session");
         }
         Action::Player(_) => {
@@ -485,6 +497,18 @@ mod tests {
         };
         p
     }
+    #[test]
+    fn no_files_fallback_or_ambiguous_file_manager() {
+        let only_thunar = |p: &str| p == "/usr/bin/thunar";
+        assert_eq!(resolve_app(App::Files, only_thunar), None);
+        assert_eq!(resolve_app(App::Files, |_| true), Some("/usr/bin/nautilus"));
+        assert_eq!(
+            resolve_app(App::FileManager, only_thunar),
+            Some("/usr/bin/thunar")
+        );
+        assert_eq!(resolve_app(App::FileManager, |_| true), None);
+    }
+
     #[test]
     fn preflight_before_dispatch() {
         let result = process(

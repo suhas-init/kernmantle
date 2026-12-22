@@ -11,7 +11,7 @@ pub enum App {
     Files,
     Editor,
     Chromium,
-    Nautilus,
+    FileManager,
     Dolphin,
     Thunar,
     Code,
@@ -58,7 +58,7 @@ impl Action {
             Self::Open(App::Terminal) => "open terminal",
             Self::Open(App::Files) => "open files",
             Self::Open(App::Chromium) => "open chromium",
-            Self::Open(App::Nautilus) => "open nautilus",
+            Self::Open(App::FileManager) => "open file manager",
             Self::Open(App::Dolphin) => "open dolphin",
             Self::Open(App::Thunar) => "open thunar",
             Self::Open(App::Code) => "open visual studio code",
@@ -92,7 +92,6 @@ fn parse_clause(text: &str) -> Result<Action> {
         "open calculator" | "open the calculator" => Open(App::Calculator),
         "open terminal" | "open the terminal" => Open(App::Terminal),
         "open chromium" => Open(App::Chromium),
-        "open nautilus" => Open(App::Nautilus),
         "open dolphin" => Open(App::Dolphin),
         "open thunar" => Open(App::Thunar),
         "open visual studio code" => Open(App::Code),
@@ -104,8 +103,9 @@ fn parse_clause(text: &str) -> Result<Action> {
         "open system monitor" => Open(App::Monitor),
         "open mate calculator" => Open(App::Mate),
         "open vs code" => Open(App::Code),
-        "open gnome files" => Open(App::Nautilus),
-        "open files" | "open file manager" => Open(App::Files),
+        // Speech can drop “GNOME”. Both forms must have identical authority.
+        "open files" | "open gnome files" | "open nautilus" => Open(App::Files),
+        "open file manager" => Open(App::FileManager),
         "open text editor" | "open the text editor" => Open(App::Editor),
         "mute" | "mute sound" | "mute the sound" | "mute audio" => Volume(Sound::Mute),
         "unmute" | "unmute sound" | "unmute audio" | "un mute" => Volume(Sound::Unmute),
@@ -286,6 +286,22 @@ pub fn window(args: &[String]) -> Result<WindowPermit> {
 mod tests {
     use super::*;
     const LIVE: Mode = Mode::Live { apps: false };
+    #[test]
+    fn files_aliases_cannot_switch_applications() {
+        for text in [
+            "computer open gnome files",
+            "computer open files",
+            "computer open nautilus",
+        ] {
+            assert!(decide(text, LIVE).is_err());
+            let Decision::Execute(p) = decide(text, Mode::Live { apps: true }).unwrap() else {
+                panic!()
+            };
+            assert_eq!(p.len(), 1);
+            assert_eq!(p[0].action(), Action::Open(App::Files));
+        }
+    }
+
     #[test]
     fn only_fixed_pair_is_permitted() {
         let pair = "computer open firefox and calculator";

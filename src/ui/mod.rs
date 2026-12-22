@@ -90,7 +90,10 @@ pub fn failure(err: &anyhow::Error) {
     } else if reason.contains("application exited") || reason.contains("application disappeared") {
         ("Error", "The app could not start. Check its installation.")
     } else if reason.contains("not installed") {
-        ("Unsupported", "The approved application is not installed.")
+        (
+            "Unsupported",
+            "App missing or ambiguous. Name an installed app. Files requires Nautilus.",
+        )
     } else if reason.contains("another listening") {
         ("Error", "Another session is listening. Stop it first.")
     } else if reason.contains("timed out") {
