@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Time the existing isolated smoke test without changing its assertions."""
+import array
 import os
 from pathlib import Path
 import runpy
 import subprocess
 import time
+import wave
 
 root = Path(__file__).resolve().parents[1]
 smoke = runpy.run_path(str(root/"scripts/smoke"))
@@ -18,7 +20,28 @@ def ticks(pid):
     return int(stat[11]) + int(stat[12])
 
 
+class Playback:
+    """Delegate to subprocess, marking the launch time of synthetic playback."""
+    def __getattr__(self, name):
+        return getattr(subprocess, name)
+
+    def check_output(self, args, **kwargs):
+        if args[0] == "paplay":
+            with wave.open(str(args[-1])) as wav:
+                assert wav.getnchannels() == 1 and wav.getsampwidth() == 2
+                samples = array.array("h", wav.readframes(wav.getnframes()))
+                last = max(i for i, x in enumerate(samples) if abs(x) > 200)
+                self.nominal_end = time.monotonic() + (last + 1) / wav.getframerate()
+        return subprocess.check_output(args, **kwargs)
+
+
+playback = Playback()
+
+
 def observe(child, expected, timeout=35):
+    if expected in ("Muted.", "Stopped listening."):
+        wait(child, "Heard:", timeout)
+        print(f"Nominal speech end to transcript {(time.monotonic()-playback.nominal_end)*1000:.0f} ms")
     wait(child, expected, timeout)
     now = time.monotonic()
     if not times:
@@ -37,5 +60,5 @@ def observe(child, expected, timeout=35):
     times.append(now)
 
 
-smoke["test"].__globals__["wait_for"] = observe
+smoke["test"].__globals__.update(wait_for=observe, sp=playback)
 smoke["main"]()
