@@ -125,6 +125,69 @@ def turn(w, live):
     assert not inputs() and not w.live.get_active() and "PREVIEW" in w.mode.get_text()
 
 
+
+def launch():
+    """Start the real menu command and inspect only this child on private AT-SPI."""
+    ui.gi.require_version("Atspi", "2.0")
+    from gi.repository import Atspi
+    Atspi.init()
+    desktop = Atspi.get_desktop(0)
+    start = time.monotonic()
+    with sp.Popen([KM, "gui"]) as gui:
+        proc = Path(f"/proc/{gui.pid}")
+
+        def ticks():
+            fields = (proc / "stat").read_text().split()
+            return int(fields[13]) + int(fields[14])
+
+        def active():
+            assert gui.poll() is None
+            for index in range(desktop.get_child_count()):
+                app = desktop.get_child_at_index(index)
+                if app and app.get_process_id() == gui.pid:
+                    return app.get_child_count() > 0
+            return False
+
+        def children():
+            return [int(pid) for file in (proc / "task").glob("*/children")
+                    for pid in file.read_text().split()]
+
+        try:
+            wait(active, 10)
+            mapped = time.monotonic()
+            wait(lambda: not children(), 15)
+            ready = time.monotonic()
+            time.sleep(0.5)
+            cpu = ticks()
+            time.sleep(2)
+            usage = 100 * (ticks() - cpu) / (2 * os.sysconf("SC_CLK_TCK"))
+            rollup = (proc / "smaps_rollup").read_text().splitlines()
+            print("Native window / checks (ms)", round(1000*(mapped-start)),
+                  round(1000*(ready-start)), "idle CPU %", usage,
+                  [row for row in rollup if row.startswith(("Rss:", "Pss:"))], flush=True)
+            assert not children() and not inputs()
+            gui.send_signal(signal.SIGTERM)
+            assert gui.wait(timeout=4) == 0
+            assert not proc.exists() and not inputs()
+            print("PASS real GUI launch, idle, exit")
+        finally:
+            if gui.poll() is None:
+                gui.kill()
+
+
+def denied(w):
+    w.settings.clicked()
+    w.live.set_active(True)
+    w.settings.clicked()
+    listening(w)
+    time.sleep(0.5)
+    run("paplay", "-d", "test_input", "--latency-msec=40", ROOT / "assets/demo-calculator.wav")
+    wait(lambda: w.child is None)
+    assert w.state.get_text() == "Permission required", w.detail.get_text()
+    assert not w.live.get_active() and not inputs()
+    print("PASS app permission refusal")
+
+
 def sessions():
     w = window()
     assert w.listen.get_sensitive() and not inputs()
@@ -139,6 +202,7 @@ def sessions():
     w.settings.clicked()
     turn(w, False)
     turn(w, True)
+    denied(w)
     fds = lambda: len(list(Path("/proc/self/fd").iterdir()))
     before = fds()
     for close in (False, False, True):
@@ -164,4 +228,5 @@ if __name__ == "__main__":
     config()
     missing()
     with pulse():
+        launch()
         sessions()

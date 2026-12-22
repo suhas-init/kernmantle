@@ -82,6 +82,13 @@ pub fn failure(err: &anyhow::Error) {
         )
     } else if reason.contains("before the command") {
         ("Error", "Say “computer” before the command.")
+    } else if reason.contains("no desktop session") {
+        (
+            "Unsupported",
+            "No supported local display for app launches.",
+        )
+    } else if reason.contains("application exited") || reason.contains("application disappeared") {
+        ("Error", "The app could not start. Check its installation.")
     } else if reason.contains("not installed") {
         ("Unsupported", "The approved application is not installed.")
     } else if reason.contains("another listening") {

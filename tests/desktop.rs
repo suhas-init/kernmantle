@@ -107,3 +107,33 @@ fn unsupported_or_missing_permissions_fail_closed() {
         assert!(output.stdout.is_empty());
     }
 }
+
+#[test]
+fn private_worker_requires_one_turn_and_rejects_transcripts() {
+    for args in [
+        &["listen", "--ui"][..],
+        &["listen", "--ui", "--once", "--show-text"],
+        &["listen", "--ui", "--once", "--apps"],
+        &["gui", "--apply"],
+    ] {
+        let out = km().args(args).output().unwrap();
+        assert!(!out.status.success());
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("Heard:"));
+    }
+}
+
+#[test]
+fn ui_checks_redact_paths_and_never_claim_wayland_control() {
+    let out = km()
+        .env("KM_MODEL_DIR", "/nonexistent/private-name")
+        .env("XDG_SESSION_TYPE", "wayland")
+        .args(["doctor", "--ui"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["checks"]["model"], false);
+    assert_eq!(report["checks"]["microphone"], "missing");
+    assert_eq!(report["capabilities"]["window_management"], "Unsupported");
+    assert!(!report.to_string().contains("private-name"));
+}

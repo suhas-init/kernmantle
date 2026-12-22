@@ -19,11 +19,15 @@ except (ImportError, ValueError):
 DEFAULTS = {"version": 1, "spoken_feedback": False, "show_guide": True}
 
 
-def directory():
+def config_path():
     base = Path(os.environ.get("XDG_CONFIG_HOME", ""))
     if not base.is_absolute():
         base = Path.home() / ".config"
-    folder = base / "kernmantle"
+    return base / "kernmantle"
+
+
+def directory():
+    folder = config_path()
     info = folder.lstat()
     if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
             or info.st_mode & 0o022):
@@ -54,10 +58,7 @@ def load():
 
 
 def save(spoken, guide):
-    base = Path(os.environ.get("XDG_CONFIG_HOME", ""))
-    if not base.is_absolute():
-        base = Path.home() / ".config"
-    (base / "kernmantle").mkdir(mode=0o700, parents=True, exist_ok=True)
+    config_path().mkdir(mode=0o700, parents=True, exist_ok=True)
     folder = directory()
     text = (f"version = 1\nspoken_feedback = {str(bool(spoken)).lower()}\n"
             f"show_guide = {str(bool(guide)).lower()}\n")
@@ -231,9 +232,15 @@ class Assistant(Gtk.Window):
         if self.child is None:
             self.mode.set_text(("LIVE  /  ONE TURN" + ("  +  APPS" if self.apps.get_active() else ""))
                                if live else "PREVIEW  /  NO ACTIONS")
-        self.listen.set_label("Listen live once" if live else "Listen in preview")
+            self.listen.set_label("Listen live once" if live else "Listen in preview")
+            if self.state.get_text() == "Ready" and self.detail.get_text().startswith(("Try a spoken", "Live mode")):
+                self.intro(live)
         self.listen.set_sensitive(self.available and self.child is None
                                   and self.pages.get_visible_child_name() == "home")
+
+    def intro(self, live):
+        self.detail.set_text("Live mode can change audio and media for this turn."
+                             if live else "Try a spoken command. Preview shows what would happen without applying changes.")
 
     def persist(self, *_):
         spoken, guide = self.spoken.get_active(), self.hints.get_active()
@@ -293,7 +300,7 @@ class Assistant(Gtk.Window):
             self.detail.set_text("Microphone unavailable. Check audio below, then refresh.")
         else:
             self.state.set_text("Ready")
-            self.detail.set_text("Try a spoken command. Preview shows what would happen without applying changes.")
+            self.intro(False)
 
     def start(self, *_):
         if not self.listen.get_sensitive():

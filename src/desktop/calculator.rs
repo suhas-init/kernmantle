@@ -280,6 +280,14 @@ async fn run(permit: CalculatorPermit, exe: &Path) -> Result<Vec<String>> {
             ensure!(attempt < 14, "step {} sent but unverified", i + 1);
         }
     }
+    let last = find(&a, exe).await?;
+    ensure!(
+        last.name == t.name
+            && last.pid == t.pid
+            && last.layout().await? == layout
+            && last.verify(&layout, "4").await?,
+        "calculator changed before final verification"
+    );
     Ok(vec!["Verified 2 + 2 = 4 in MATE Calculator.".into()])
 }
 

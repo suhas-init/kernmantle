@@ -8,7 +8,7 @@ use anyhow::{bail, ensure, Context, Result};
 use std::{
     env, fs,
     io::Read,
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     thread,
@@ -340,6 +340,11 @@ fn launch(app: App) -> Result<String> {
         RUNNING.load(std::sync::atomic::Ordering::Relaxed) < MAX_CHILDREN,
         "launch limit reached"
     );
+    let expected = fs::metadata(path).context("application disappeared before launch")?;
+    ensure!(
+        expected.mode() & 0o002 == 0,
+        "unsafe application permissions"
+    );
     let mut child = Command::new(path)
         .current_dir("/")
         .stdin(Stdio::null())
@@ -347,16 +352,26 @@ fn launch(app: App) -> Result<String> {
         .stderr(Stdio::null())
         .spawn()?;
     thread::sleep(Duration::from_millis(100));
+    let mut verified = false;
     if let Some(status) = child.try_wait()? {
         ensure!(status.success(), "application exited with {status}");
     } else {
+        // Wrappers may exec another program or hand off to a running
+        // instance. Only claim process identity on a direct inode match.
+        verified = fs::metadata(format!("/proc/{}/exe", child.id()))
+            .is_ok_and(|actual| actual.dev() == expected.dev() && actual.ino() == expected.ino());
         RUNNING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         thread::spawn(move || {
             let _ = child.wait();
             RUNNING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
         });
     }
-    Ok(format!("Launch requested for {app:?}."))
+    let name = Action::Open(app).label().trim_start_matches("open ");
+    Ok(if verified {
+        format!("Started {name}. Process verified.")
+    } else {
+        format!("Launch requested for {name}. Window not verified.")
+    })
 }
 
 pub fn speak(reply: &str) -> Result<()> {
