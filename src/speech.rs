@@ -115,9 +115,23 @@ impl Engine {
     }
 
     pub fn finish(&self, stream: OnlineStream) -> Result<String> {
+        self.finish_after_silence(stream, 0)
+    }
+
+    pub(super) fn finish_after_silence(
+        &self,
+        stream: OnlineStream,
+        trailing_zeros: usize,
+    ) -> Result<String> {
         // Preserve delayed final tokens (including an incomplete second
         // clause). One 320 ms chunk plus lookahead lost trailing words.
-        self.feed(&stream, &[0.; RATE as usize * 3 / 4]);
+        // Credit only digital silence already sent to the recognizer. Quiet
+        // speech or noisy microphone samples must get the full lookahead.
+        const FLUSH: usize = RATE as usize * 3 / 4;
+        let padding = FLUSH.saturating_sub(trailing_zeros);
+        if padding > 0 {
+            self.feed(&stream, &[0.; FLUSH][..padding]);
+        }
         stream.input_finished();
         while !crate::cancelled() && self.0.is_ready(&stream) {
             self.0.decode(&stream);

@@ -37,6 +37,7 @@ struct Gate {
     quiet: usize,
     candidate: bool,
     floor: f32,
+    trailing_zeros: usize,
 }
 
 impl Gate {
@@ -75,6 +76,11 @@ impl Gate {
             }
         }
         self.frames += 1;
+        self.trailing_zeros = if power == 0. && mean == 0. {
+            self.trailing_zeros + FRAME
+        } else {
+            0
+        };
         let quiet = rms < (self.floor * 1.5).clamp(0.001, 0.012);
         self.quiet = if quiet { self.quiet + 1 } else { 0 };
         if self.frames >= MAX {
@@ -191,7 +197,10 @@ impl Capture {
                 State::Audio => engine.feed(&stream, &samples),
                 State::End => {
                     self.accepting.store(false, Ordering::Release);
-                    let text = engine.finish(stream)?;
+                    // Count only complete all-zero frames, including this
+                    // last quiet frame. Forward it even if it is nonzero.
+                    engine.feed(&stream, &samples);
+                    let text = engine.finish_after_silence(stream, gate.trailing_zeros)?;
                     ensure!(
                         !self.failed.load(Ordering::Acquire),
                         "microphone disconnected or overran; no action taken"
@@ -249,6 +258,21 @@ mod tests {
             gate.tick(&tone(0.1));
         }
         assert_eq!(gate.tick(&tone(0.1)), State::Overlong);
+    }
+
+    #[test]
+    fn only_digital_silence_counts_toward_the_flush() {
+        let mut gate = Gate::default();
+        gate.tick(&tone(0.1));
+        assert_eq!(gate.tick(&tone(0.1)), State::Start);
+        for _ in 0..8 {
+            assert_eq!(gate.tick(&[0.; FRAME]), State::Audio);
+        }
+        assert_eq!(gate.trailing_zeros, 8 * FRAME);
+        let mut quiet = [0.; FRAME];
+        quiet[FRAME - 1] = 1. / 32768.;
+        assert_eq!(gate.tick(&quiet), State::Audio);
+        assert_eq!(gate.trailing_zeros, 0);
     }
 
     #[test]
