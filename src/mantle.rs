@@ -184,6 +184,10 @@ pub fn output_status() -> Result<String> {
     let name = sink()?;
     let v = levels(&run("pactl", &["get-sink-volume", &name])?)?;
     let m = run("pactl", &["get-sink-mute", &name])?;
+    ensure!(
+        matches!(m.as_str(), "Mute: yes" | "Mute: no"),
+        "invalid mute state"
+    );
     Ok(format!("{v:?}% · {m}"))
 }
 
@@ -247,7 +251,19 @@ fn player(action: Media) -> Result<String> {
     Ok(format!("Sent {verb} to the player."))
 }
 
-pub const APPS: [App; 5] = [
+pub const APPS: [App; 17] = [
+    App::Chromium,
+    App::Nautilus,
+    App::Dolphin,
+    App::Thunar,
+    App::Code,
+    App::Codium,
+    App::Office,
+    App::Vlc,
+    App::Settings,
+    App::Calendar,
+    App::Monitor,
+    App::Mate,
     App::Calculator,
     App::Files,
     App::Editor,
@@ -257,11 +273,32 @@ pub const APPS: [App; 5] = [
 
 pub fn app_path(app: App) -> Option<&'static str> {
     let paths: &[&str] = match app {
+        App::Chromium => &["/usr/bin/chromium", "/usr/bin/chromium-browser"],
+        App::Nautilus => &["/usr/bin/nautilus"],
+        App::Dolphin => &["/usr/bin/dolphin"],
+        App::Thunar => &["/usr/bin/thunar"],
+        App::Code => &["/usr/bin/code"],
+        App::Codium => &["/usr/bin/codium"],
+        App::Office => &["/usr/bin/libreoffice"],
+        App::Vlc => &["/usr/bin/vlc"],
+        App::Settings => &[
+            "/usr/bin/gnome-control-center",
+            "/usr/bin/systemsettings",
+            "/usr/bin/xfce4-settings-manager",
+        ],
+        App::Calendar => &["/usr/bin/gnome-calendar", "/usr/bin/korganizer"],
+        App::Monitor => &[
+            "/usr/bin/gnome-system-monitor",
+            "/usr/bin/plasma-systemmonitor",
+            "/usr/bin/xfce4-taskmanager",
+        ],
+        App::Mate => &["/usr/bin/mate-calc"],
         App::Firefox => &["/usr/bin/firefox-esr", "/usr/bin/firefox"],
         App::Calculator => &[
             "/usr/bin/gnome-calculator",
             "/usr/bin/kcalc",
             "/usr/bin/galculator",
+            "/usr/bin/mate-calc",
         ],
         App::Terminal => &[
             "/usr/bin/gnome-terminal",
@@ -277,14 +314,13 @@ pub fn app_path(app: App) -> Option<&'static str> {
             "/usr/bin/kate",
         ],
     };
-    paths.iter().copied().find(|p| Path::new(p).is_file())
+    paths.iter().copied().find(|p| {
+        fs::metadata(Path::new(p)).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    })
 }
 
 fn launch(app: App) -> Result<String> {
-    ensure!(
-        env::var_os("DISPLAY").is_some() || env::var_os("WAYLAND_DISPLAY").is_some(),
-        "no desktop session"
-    );
+    ensure!(crate::desktop::graphical(), "no desktop session");
     let path = app_path(app).context("approved application not installed")?;
     let mut child = Command::new(path)
         .current_dir("/")
@@ -311,6 +347,7 @@ pub fn speak(reply: &str) -> Result<()> {
 pub fn execute(permit: Permit) -> Result<String> {
     ensure!(!cancelled(), "cancelled");
     match permit.consume() {
+        Action::Status(q) => Ok(q.read()?.to_string()),
         Action::Time => Ok(chrono::Local::now().format("It is %H:%M.").to_string()),
         Action::Date => Ok(chrono::Local::now()
             .format("Today is %A, %B %-d.")

@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod desktop;
 mod kern;
 mod mantle;
 mod mic;
@@ -23,7 +24,9 @@ fn cancelled() -> bool {
 const HELP: &str = "Kernmantle · offline English voice control for Linux
 
   km demo                                  Preview three built-in speech clips
-  km doctor                                Check local models, mic and desktop tools
+  km doctor [--desktop | --json]           Full checks or desktop capabilities
+  km apps [--json]                         Launch targets and untrusted desktop inventory
+  km status KEY                            battery memory disk cpu uptime volume network
   km wav FILE [--show-text]                Preview one mono PCM16 16 kHz WAV
   km listen [--once] [--show-text]         Preview microphone commands
   km listen --apply [--apps] [--speak]     Enable live actions (also accepts --once)
@@ -40,6 +43,7 @@ Use one or two different types of action per utterance.
   Sound     volume up · volume down · mute · unmute
   Media     play music · resume music · pause music · next track · previous track
   Apps      open calculator · open Firefox · open files · open terminal · open text editor
+  Status    battery · memory · disk · cpu · uptime · volume · network
   Stop      stop listening · cancel · stop (no prefix required)
 
 Apps require --apps. Wait for the next Listening prompt before speaking again.";
@@ -56,15 +60,15 @@ fn doctor() -> Result<()> {
     let dir = speech::model_dir();
     check(
         "English model",
-        speech::verify(&dir).map(|_| format!("checksums match in {}", dir.display())),
+        speech::verify(&dir).map(|_| "checksums match".into()),
     );
     check(
         "recorder",
         mantle::binary("parec")
-            .map(|p| p.display().to_string())
+            .map(|_| "installed".to_string())
             .context("install pulseaudio-utils"),
     );
-    check("default source", mantle::source());
+    check("default source", mantle::source().map(|_| "ready".into()));
     match mantle::output_status() {
         Ok(status) => println!("OK    output: {status}"),
         Err(e) => println!("WARN  volume control: {e}"),
@@ -79,6 +83,7 @@ fn doctor() -> Result<()> {
             }
         );
     }
+    desktop::doctor(false);
     for app in mantle::APPS {
         println!(
             "      {app:?}: {}",
@@ -229,6 +234,11 @@ fn main() -> Result<()> {
         "--version" => println!("km {}", env!("CARGO_PKG_VERSION")),
         "commands" if rest.is_empty() => println!("{COMMANDS}"),
         "doctor" if rest.is_empty() => doctor()?,
+        "doctor" if rest == ["--desktop"] || rest == ["--json"] => {
+            desktop::doctor(rest == ["--json"])
+        }
+        "apps" if rest.is_empty() || rest == ["--json"] => desktop::apps::list(!rest.is_empty()),
+        "status" if rest.len() == 1 => println!("{}", mantle::execute(kern::status(&rest[0])?)?),
         "demo" if rest.is_empty() => demo()?,
         "listen" => listen(rest)?,
         "wav" if rest.len() == 1 || (rest.len() == 2 && rest[1] == "--show-text") => {
