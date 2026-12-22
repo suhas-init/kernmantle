@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Kernmantle
+Icon=kernmantle
 GenericName=Offline Voice Assistant
 Comment=Preview local voice commands and control approved desktop functions
 Exec=/usr/bin/km gui

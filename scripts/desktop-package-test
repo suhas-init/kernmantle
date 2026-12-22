@@ -28,6 +28,8 @@ menu="$root/usr/share/applications/kernmantle.desktop"
 if test -e "$menu"; then
     desktop-file-validate "$menu"
     grep -Fxq 'Exec=/usr/bin/km gui' "$menu"
+    grep -Fxq "Icon=kernmantle" "$menu"
+    test -s "$root/usr/share/icons/hicolor/scalable/apps/kernmantle.svg"
     dpkg-deb -f "$deb" Depends | grep -q gir1.2-gtk-3.0
     test -s "$root/usr/share/kernmantle/kernmantle.py"
     "$(dirname "$0")/desktop-ui-test" "$km"

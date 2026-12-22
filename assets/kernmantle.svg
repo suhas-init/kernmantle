@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 558 558">
+  <title>Kernmantle</title>
+  <rect width="558" height="558" rx="128" fill="#080808"/>
+  <g fill="white">
+    <path d="M180 95h58v171h-58zM180 354h58v93h-58z"/>
+    <path d="M253 196l94-94 41 40-115 115h-20z"/>
+    <path d="M164 196C86 210 85 336 172 338h83l78 78 40-41-93-93H164z"/>
+  </g>
+  <path d="M343 387l18 18q14 15 31 15h55" fill="none" stroke="#ff3b30"
+        stroke-linecap="round" stroke-linejoin="round" stroke-width="29"/>
+</svg>

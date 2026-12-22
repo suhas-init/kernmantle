@@ -26,6 +26,7 @@ install -m755 target/release/km "$root/usr/bin/"
 if [ -n "$gui_deps" ]; then
     install -Dm644 src/ui/kernmantle.py "$root/usr/share/kernmantle/kernmantle.py"
     install -Dm644 src/ui/kernmantle.desktop "$root/usr/share/applications/kernmantle.desktop"
+    install -Dm644 assets/kernmantle.svg "$root/usr/share/icons/hicolor/scalable/apps/kernmantle.svg"
     desktop-file-validate "$root/usr/share/applications/kernmantle.desktop"
 fi
 for f in encoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx \

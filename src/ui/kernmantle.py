@@ -132,6 +132,7 @@ class Assistant(Gtk.Window):
         self.prefs, notice = load()
         self.set_default_size(510, 570)
         self.set_position(Gtk.WindowPosition.CENTER)
+        self.set_icon_name("kernmantle")
         css = Gtk.CssProvider()
         css.load_from_data(CSS)
         Gtk.StyleContext.add_provider_for_screen(

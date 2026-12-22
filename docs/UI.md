@@ -11,7 +11,8 @@ Installed desktop builds also appear as Kernmantle in the applications menu.
    and return with **Back**. App launches require a separate selection.
    Choose **Listen live once**. Anyone in earshot could trigger an action.
 4. Use **Stop**, Escape or close the window. A dispatched action may finish.
-   “Stop listening” works during capture. After each turn preview returns.
+   “Stop listening” can be missed during capture. Use the controls above if
+   listening continues. After each turn preview returns.
 
 The optional GTK3 shell uses the distribution's PyGObject bindings. This
 avoids GTK4 development dependencies and keeps the Rust CLI standalone.

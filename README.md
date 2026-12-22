@@ -1,4 +1,4 @@
-# Kernmantle
+# <img src="assets/kernmantle.svg" width="44" alt=""> Kernmantle
 
 **Offline voice commands for Debian.** Ask for the time, control volume, pause a
 player or open an approved application. The English speech recognizer runs on
@@ -7,9 +7,20 @@ your CPU. There is no account, model server, screen capture or background servic
 **0.1.0 alpha · Debian 13 amd64.** This is a supervised developer preview.
 Only use live mode where accidental audio commands are acceptable.
 
-## Try the demo
+## Desktop preview
 
-With the development package in the current directory, check the file against
+Follow the [Debian build and installation guide](docs/INSTALL.md) for the
+desktop package. Launch **Kernmantle** from the application menu or run
+`km gui`. Start in preview mode and try **“Computer, what time is it?”**
+
+Voice cancellation can miss “stop listening”. Keep **Stop** or **Esc** handy
+in the window, or use **Ctrl+C** in the CLI. Physical microphone and GNOME
+Wayland testing are still pending. See the [interface guide](docs/UI.md)
+and [integration results](docs/INTEGRATION.md).
+
+## Try the CLI demo
+
+With the CLI development package in the current directory, check the file against
 the supplied checksum. You can try it without root or a permanent installation.
 
 ```sh
