@@ -203,6 +203,36 @@ pub fn decide(text: &str, mode: Mode) -> Result<Decision> {
     }
 }
 
+// Semantic actions are never issued from a transcript. Each click is a
+// separate, non-cloneable capability for one transition in the fixed plan.
+pub struct Click(&'static str, &'static str, &'static str);
+impl Click {
+    pub fn consume(self) -> (&'static str, &'static str, &'static str) {
+        (self.0, self.1, self.2)
+    }
+}
+pub struct CalculatorPermit(Vec<Click>);
+impl CalculatorPermit {
+    pub fn consume(self) -> Vec<Click> {
+        self.0
+    }
+}
+pub fn calculator(command: &str, args: &[String]) -> Result<CalculatorPermit> {
+    match command {
+        "inspect" if args == ["--app", "calculator"] => Ok(CalculatorPermit(vec![])),
+        "calculate" if args == ["--apps", "--apply", "--confirm-two-plus-two"] => {
+            Ok(CalculatorPermit(vec![
+                Click("2", "", "2"),
+                Click("add", "2", "2+"),
+                Click("2", "2+", "2+2"),
+                Click("result", "2+2", "4"),
+            ]))
+        }
+        _ => {
+            bail!("use inspect --app calculator or calculate --apps --apply --confirm-two-plus-two")
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

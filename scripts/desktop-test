@@ -1,0 +1,20 @@
+#!/bin/sh
+# Run only an ignored test executable, in a new X server and session bus.
+set -eu
+cd "$(dirname "$0")/.."
+test "$#" -eq 1
+binary=$(realpath "$1")
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+unset DISPLAY WAYLAND_DISPLAY XAUTHORITY AT_SPI_BUS_ADDRESS DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER NO_AT_BRIDGE
+export HOME="$tmp" XDG_RUNTIME_DIR="$tmp" GTK_MODULES=atk-bridge GSETTINGS_BACKEND=memory GDK_BACKEND=x11 KM_PRIVATE_TEST=xvfb
+unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME
+exec_test() {
+ xvfb-run -a dbus-run-session -- "$binary" isolated_calculator --ignored --nocapture
+}
+unset KM_TEST_MATE
+exec_test
+if command -v mate-calc >/dev/null; then
+ export KM_TEST_MATE=1
+ exec_test
+fi

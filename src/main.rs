@@ -26,6 +26,8 @@ const HELP: &str = "Kernmantle · offline English voice control for Linux
   km demo                                  Preview three built-in speech clips
   km doctor [--desktop | --json]           Full checks or desktop capabilities
   km apps [--json]                         Launch targets and untrusted desktop inventory
+  km inspect --app calculator              Inspect running MATE Calculator
+  km calculate --apps --apply --confirm-two-plus-two    Enter 2+2 on a blank display
   km status KEY                            battery memory disk cpu uptime volume network
   km wav FILE [--show-text]                Preview one mono PCM16 16 kHz WAV
   km listen [--once] [--show-text]         Preview microphone commands
@@ -233,6 +235,11 @@ fn main() -> Result<()> {
         "help" | "--help" | "-h" => println!("{HELP}"),
         "--version" => println!("km {}", env!("CARGO_PKG_VERSION")),
         "commands" if rest.is_empty() => println!("{COMMANDS}"),
+        "inspect" | "calculate" => {
+            let permit = kern::calculator(command, rest)?;
+            ctrlc::set_handler(|| STOP.store(true, Ordering::SeqCst))?;
+            desktop::calculator::execute(permit)?;
+        }
         "doctor" if rest.is_empty() => doctor()?,
         "doctor" if rest == ["--desktop"] || rest == ["--json"] => {
             desktop::doctor(rest == ["--json"])

@@ -1,5 +1,6 @@
 pub mod apps;
 mod bus;
+pub mod calculator;
 pub mod system;
 
 use crate::mantle;
