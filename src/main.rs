@@ -1,8 +1,10 @@
 #![forbid(unsafe_code)]
+mod desktop;
 mod kern;
 mod mantle;
 mod mic;
 mod speech;
+mod ui;
 
 use anyhow::{bail, ensure, Context, Result};
 use kern::{Action, Decision, Mode};
@@ -22,8 +24,15 @@ fn cancelled() -> bool {
 
 const HELP: &str = "Kernmantle · offline English voice control for Linux
 
+  km gui                                   Open the optional desktop interface
   km demo                                  Preview three built-in speech clips
-  km doctor                                Check local models, mic and desktop tools
+  km doctor [--desktop | --json]           Full checks or desktop capabilities
+  km apps [--json]                         Launch targets and untrusted desktop inventory
+  km window list --app calculator          Check calculator or mousepad on X11
+  km window OP --app mousepad --apps --apply    focus, maximize, minimize, restore
+  km inspect --app calculator              Inspect running MATE Calculator
+  km calculate --apps --apply --confirm-two-plus-two    Enter 2+2 on a blank display
+  km status KEY                            battery memory disk cpu uptime volume network
   km wav FILE [--show-text]                Preview one mono PCM16 16 kHz WAV
   km listen [--once] [--show-text]         Preview microphone commands
   km listen --apply [--apps] [--speak]     Enable live actions (also accepts --once)
@@ -34,12 +43,15 @@ or Ctrl+C. No automatic startup. Sessions expire after five minutes (30s with
 --once). --apps permits launching installed apps, which may use the network.";
 
 const COMMANDS: &str = "Begin with “computer”, e.g. “computer open calculator and volume down”.
-Use one or two different types of action per utterance.
+Use one or two different types of action, or “open Firefox and calculator”.
 
   Clock     what time is it · what is the date
   Sound     volume up · volume down · mute · unmute
   Media     play music · resume music · pause music · next track · previous track
   Apps      open calculator · open Firefox · open files · open terminal · open text editor
+            open Chromium · open Dolphin · open Thunar · open MATE calculator
+            open calendar · open settings · open VLC · see km apps for installed targets
+  Status    battery · memory · disk · cpu · uptime · volume · network
   Stop      stop listening · cancel · stop (no prefix required)
 
 Apps require --apps. Wait for the next Listening prompt before speaking again.";
@@ -56,15 +68,17 @@ fn doctor() -> Result<()> {
     let dir = speech::model_dir();
     check(
         "English model",
-        speech::verify(&dir).map(|_| format!("checksums match in {}", dir.display())),
+        speech::verify(&dir)
+            .map(|_| "checksums match".into())
+            .map_err(|_| anyhow::anyhow!("missing or invalid model, check scripts/setup")),
     );
     check(
         "recorder",
         mantle::binary("parec")
-            .map(|p| p.display().to_string())
+            .map(|_| "installed".to_string())
             .context("install pulseaudio-utils"),
     );
-    check("default source", mantle::source());
+    check("default source", mantle::source().map(|_| "ready".into()));
     match mantle::output_status() {
         Ok(status) => println!("OK    output: {status}"),
         Err(e) => println!("WARN  volume control: {e}"),
@@ -79,6 +93,7 @@ fn doctor() -> Result<()> {
             }
         );
     }
+    desktop::doctor(false);
     for app in mantle::APPS {
         println!(
             "      {app:?}: {}",
@@ -92,28 +107,56 @@ fn doctor() -> Result<()> {
     Ok(())
 }
 
-fn respond(text: &str, mode: Mode, speak: bool, show: bool) -> Result<bool> {
+fn respond(text: &str, mode: Mode, speak: bool, show: bool, gui: bool) -> Result<bool> {
     ensure!(!text.is_empty(), "no speech recognized");
     if show {
         println!("Heard: {text}");
     }
     match kern::decide(text, mode)? {
         Decision::Stop => {
+            if gui {
+                ui::event("Paused", "Stopped listening.")
+            }
             println!("Stopped listening.");
             return Ok(true);
         }
         Decision::Preview(actions) => {
             let names = actions.into_iter().map(Action::label).collect::<Vec<_>>();
+            if gui {
+                ui::event("Preview", &names.join(" → "));
+            }
             println!("Preview · {}", names.join(" → "));
         }
         Decision::Execute(permits) => {
-            let mut replies = Vec::new();
-            for permit in permits {
-                let reply = mantle::execute(permit)?;
+            if gui {
+                ui::event(
+                    "Executing",
+                    &permits
+                        .iter()
+                        .map(|p| p.action().label())
+                        .collect::<Vec<_>>()
+                        .join(" → "),
+                );
+            }
+            let result = mantle::plan(permits);
+            let replies = result.completed;
+            for reply in &replies {
                 println!("{reply}");
-                replies.push(reply);
+            }
+            if gui && !replies.is_empty() {
+                ui::event("Result", &replies.join(" "));
+            }
+            if let Some(err) = result.failure {
+                return Err(err.context(format!(
+                    "completed {} of {} steps; stopped without rollback",
+                    replies.len(),
+                    result.total
+                )));
             }
             if speak {
+                if gui {
+                    ui::event("Speaking", "Speaking the result");
+                }
                 mantle::speak(&replies.join(" "))
                     .context("actions completed but speech output failed")?;
             }
@@ -145,7 +188,7 @@ fn demo() -> Result<()> {
         let text = engine.wav(audio)?;
         ensure!(text == expected, "demo transcription mismatch: {text}");
         println!("Decoded “{text}” in {} ms", now.elapsed().as_millis());
-        respond(&text, Mode::Preview, false, false)?;
+        respond(&text, Mode::Preview, false, false, false)?;
     }
     Ok(())
 }
@@ -156,7 +199,7 @@ fn listen(args: &[String]) -> Result<()> {
         ensure!(
             matches!(
                 a.as_str(),
-                "--apply" | "--apps" | "--once" | "--speak" | "--show-text"
+                "--apply" | "--apps" | "--once" | "--speak" | "--show-text" | "--ui"
             ),
             "unknown listen flag; see km help"
         );
@@ -179,6 +222,16 @@ fn listen(args: &[String]) -> Result<()> {
         );
     }
     let once = has("--once");
+    let gui = has("--ui");
+    ensure!(
+        !gui || (once && !has("--show-text")),
+        "UI requires a single private turn"
+    );
+    let _session = ui::claim()?;
+    if gui {
+        ui::watch_parent();
+        ui::event("Processing", "Loading the offline model…");
+    }
     ctrlc::set_handler(|| STOP.store(true, Ordering::SeqCst))?;
     let engine = Engine::load()?;
     let deadline = Instant::now() + Duration::from_secs(if once { 30 } else { 300 });
@@ -205,7 +258,10 @@ fn listen(args: &[String]) -> Result<()> {
         if speak || once {
             capture = None;
         }
-        match respond(&text, mode, speak, has("--show-text")) {
+        if gui {
+            ui::event("Processing", "Checking the command…");
+        }
+        match respond(&text, mode, speak, has("--show-text"), gui) {
             Ok(true) => break,
             Ok(false) => {}
             Err(err) if once => return Err(err),
@@ -228,13 +284,36 @@ fn main() -> Result<()> {
         "help" | "--help" | "-h" => println!("{HELP}"),
         "--version" => println!("km {}", env!("CARGO_PKG_VERSION")),
         "commands" if rest.is_empty() => println!("{COMMANDS}"),
+        "window" => {
+            let permit = kern::window(rest)?;
+            ctrlc::set_handler(|| STOP.store(true, Ordering::SeqCst))?;
+            println!("{}", desktop::windows::execute(permit)?);
+        }
+        "inspect" | "calculate" => {
+            let permit = kern::calculator(command, rest)?;
+            ctrlc::set_handler(|| STOP.store(true, Ordering::SeqCst))?;
+            desktop::calculator::execute(permit)?;
+        }
+        "gui" if rest.is_empty() => ui::open()?,
+        "doctor" if rest == ["--ui"] => desktop::report(true, Some(ui::checks())),
         "doctor" if rest.is_empty() => doctor()?,
+        "doctor" if rest == ["--desktop"] || rest == ["--json"] => {
+            desktop::doctor(rest == ["--json"])
+        }
+        "apps" if rest.is_empty() || rest == ["--json"] => desktop::apps::list(!rest.is_empty()),
+        "status" if rest.len() == 1 => println!("{}", mantle::status(&rest[0])?),
         "demo" if rest.is_empty() => demo()?,
+        "listen" if rest.iter().any(|s| s == "--ui") => {
+            if let Err(err) = listen(rest) {
+                ui::failure(&err);
+                bail!("desktop session failed")
+            }
+        }
         "listen" => listen(rest)?,
         "wav" if rest.len() == 1 || (rest.len() == 2 && rest[1] == "--show-text") => {
             let file = BufReader::new(File::open(&rest[0])?);
             let text = Engine::load()?.wav(file)?;
-            respond(&text, Mode::Preview, false, rest.len() == 2)?;
+            respond(&text, Mode::Preview, false, rest.len() == 2, false)?;
         }
         _ => bail!("invalid arguments; see km help"),
     }

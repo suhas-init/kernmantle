@@ -8,7 +8,7 @@ use anyhow::{bail, ensure, Context, Result};
 use std::{
     env, fs,
     io::Read,
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     thread,
@@ -72,6 +72,11 @@ fn run(name: &str, args: &[&str]) -> Result<String> {
             .spawn()
             .with_context(|| format!("cannot start {name}"))?,
     );
+    // A helper descendant could keep the write end open after exit.
+    rustix::fs::fcntl_setfl(
+        child.0.stdout.as_ref().unwrap(),
+        rustix::fs::OFlags::NONBLOCK,
+    )?;
     let started = Instant::now();
     loop {
         ensure!(!cancelled(), "cancelled");
@@ -184,6 +189,10 @@ pub fn output_status() -> Result<String> {
     let name = sink()?;
     let v = levels(&run("pactl", &["get-sink-volume", &name])?)?;
     let m = run("pactl", &["get-sink-mute", &name])?;
+    ensure!(
+        matches!(m.as_str(), "Mute: yes" | "Mute: no"),
+        "invalid mute state"
+    );
     Ok(format!("{v:?}% · {m}"))
 }
 
@@ -216,13 +225,17 @@ fn sound(change: Sound) -> Result<String> {
     }
 }
 
-fn player(action: Media) -> Result<String> {
+fn single_player() -> Result<String> {
     let players = run("playerctl", &["--list-all"])?;
     ensure!(
         players.lines().count() == 1,
         "expected exactly one media player"
     );
     validate_name(&players)?;
+    Ok(players)
+}
+fn player(action: Media) -> Result<String> {
+    let players = single_player()?;
     let verb = match action {
         Media::Play => "play",
         Media::Pause => "pause",
@@ -247,7 +260,19 @@ fn player(action: Media) -> Result<String> {
     Ok(format!("Sent {verb} to the player."))
 }
 
-pub const APPS: [App; 5] = [
+pub const APPS: [App; 17] = [
+    App::Chromium,
+    App::Nautilus,
+    App::Dolphin,
+    App::Thunar,
+    App::Code,
+    App::Codium,
+    App::Office,
+    App::Vlc,
+    App::Settings,
+    App::Calendar,
+    App::Monitor,
+    App::Mate,
     App::Calculator,
     App::Files,
     App::Editor,
@@ -257,11 +282,32 @@ pub const APPS: [App; 5] = [
 
 pub fn app_path(app: App) -> Option<&'static str> {
     let paths: &[&str] = match app {
+        App::Chromium => &["/usr/bin/chromium", "/usr/bin/chromium-browser"],
+        App::Nautilus => &["/usr/bin/nautilus"],
+        App::Dolphin => &["/usr/bin/dolphin"],
+        App::Thunar => &["/usr/bin/thunar"],
+        App::Code => &["/usr/bin/code"],
+        App::Codium => &["/usr/bin/codium"],
+        App::Office => &["/usr/bin/libreoffice"],
+        App::Vlc => &["/usr/bin/vlc"],
+        App::Settings => &[
+            "/usr/bin/gnome-control-center",
+            "/usr/bin/systemsettings",
+            "/usr/bin/xfce4-settings-manager",
+        ],
+        App::Calendar => &["/usr/bin/gnome-calendar", "/usr/bin/korganizer"],
+        App::Monitor => &[
+            "/usr/bin/gnome-system-monitor",
+            "/usr/bin/plasma-systemmonitor",
+            "/usr/bin/xfce4-taskmanager",
+        ],
+        App::Mate => &["/usr/bin/mate-calc"],
         App::Firefox => &["/usr/bin/firefox-esr", "/usr/bin/firefox"],
         App::Calculator => &[
             "/usr/bin/gnome-calculator",
             "/usr/bin/kcalc",
             "/usr/bin/galculator",
+            "/usr/bin/mate-calc",
         ],
         App::Terminal => &[
             "/usr/bin/gnome-terminal",
@@ -277,15 +323,28 @@ pub fn app_path(app: App) -> Option<&'static str> {
             "/usr/bin/kate",
         ],
     };
-    paths.iter().copied().find(|p| Path::new(p).is_file())
+    paths.iter().copied().find(|p| {
+        fs::metadata(Path::new(p)).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    })
 }
 
+// Launching many persistent GUI processes must not grow an unbounded
+// number of child waiters in a listening session.
+static RUNNING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+const MAX_CHILDREN: usize = 8;
 fn launch(app: App) -> Result<String> {
-    ensure!(
-        env::var_os("DISPLAY").is_some() || env::var_os("WAYLAND_DISPLAY").is_some(),
-        "no desktop session"
-    );
+    ensure!(crate::desktop::graphical(), "no desktop session");
     let path = app_path(app).context("approved application not installed")?;
+    ensure!(!cancelled(), "cancelled");
+    ensure!(
+        RUNNING.load(std::sync::atomic::Ordering::Relaxed) < MAX_CHILDREN,
+        "launch limit reached"
+    );
+    let expected = fs::metadata(path).context("application disappeared before launch")?;
+    ensure!(
+        expected.mode() & 0o002 == 0,
+        "unsafe application permissions"
+    );
     let mut child = Command::new(path)
         .current_dir("/")
         .stdin(Stdio::null())
@@ -293,14 +352,26 @@ fn launch(app: App) -> Result<String> {
         .stderr(Stdio::null())
         .spawn()?;
     thread::sleep(Duration::from_millis(100));
+    let mut verified = false;
     if let Some(status) = child.try_wait()? {
         ensure!(status.success(), "application exited with {status}");
     } else {
+        // Wrappers may exec another program or hand off to a running
+        // instance. Only claim process identity on a direct inode match.
+        verified = fs::metadata(format!("/proc/{}/exe", child.id()))
+            .is_ok_and(|actual| actual.dev() == expected.dev() && actual.ino() == expected.ino());
+        RUNNING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         thread::spawn(move || {
             let _ = child.wait();
+            RUNNING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
         });
     }
-    Ok(format!("Launch requested for {app:?}."))
+    let name = Action::Open(app).label().trim_start_matches("open ");
+    Ok(if verified {
+        format!("Started {name}. Process verified.")
+    } else {
+        format!("Launch requested for {name}. Window not verified.")
+    })
 }
 
 pub fn speak(reply: &str) -> Result<()> {
@@ -308,9 +379,89 @@ pub fn speak(reply: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn execute(permit: Permit) -> Result<String> {
+/// Preflight only performs reads. Re-resolve the live device or application
+/// at dispatch because a desktop may change after the check.
+fn preflight(action: Action) -> Result<()> {
+    match action {
+        Action::Open(a) => {
+            ensure!(app_path(a).is_some(), "approved application not installed");
+            ensure!(crate::desktop::graphical(), "no desktop session");
+        }
+        Action::Player(_) => {
+            single_player()?;
+        }
+        Action::Volume(Sound::Louder | Sound::Quieter) => {
+            let v = levels(&run("pactl", &["get-sink-volume", &sink()?])?)?;
+            next_levels(&v, true)?;
+        }
+        Action::Volume(_) => {
+            output_status()?;
+        }
+        Action::Status(q) => {
+            q.read()?;
+        }
+        Action::Time | Action::Date => {}
+    }
+    Ok(())
+}
+
+#[derive(Debug)]
+pub struct Outcome {
+    pub completed: Vec<String>,
+    pub total: usize,
+    pub failure: Option<anyhow::Error>,
+}
+
+pub fn status(key: &str) -> Result<String> {
+    execute(crate::kern::status(key)?)
+}
+
+pub fn plan(permits: Vec<Permit>) -> Outcome {
+    process(permits, preflight, execute, cancelled)
+}
+
+fn process(
+    permits: Vec<Permit>,
+    check: impl Fn(Action) -> Result<()>,
+    mut dispatch: impl FnMut(Permit) -> Result<String>,
+    stop: impl Fn() -> bool,
+) -> Outcome {
+    let total = permits.len();
+    let mut completed = Vec::new();
+    let failure = (|| -> Result<()> {
+        if total > 1 {
+            let launches = permits
+                .iter()
+                .filter(|p| matches!(p.action(), Action::Open(_)))
+                .count();
+            ensure!(
+                RUNNING.load(std::sync::atomic::Ordering::Relaxed) + launches <= MAX_CHILDREN,
+                "launch limit reached"
+            );
+            for p in &permits {
+                ensure!(!stop(), "cancelled");
+                check(p.action())
+                    .with_context(|| format!("preflight failed for {}", p.action().label()))?;
+            }
+        }
+        for permit in permits {
+            ensure!(!stop(), "cancelled");
+            completed.push(dispatch(permit)?);
+        }
+        Ok(())
+    })()
+    .err();
+    Outcome {
+        completed,
+        total,
+        failure,
+    }
+}
+
+fn execute(permit: Permit) -> Result<String> {
     ensure!(!cancelled(), "cancelled");
     match permit.consume() {
+        Action::Status(q) => Ok(q.read()?.to_string()),
         Action::Time => Ok(chrono::Local::now().format("It is %H:%M.").to_string()),
         Action::Date => Ok(chrono::Local::now()
             .format("Today is %A, %B %-d.")
@@ -324,6 +475,67 @@ pub fn execute(permit: Permit) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn permits() -> Vec<Permit> {
+        let crate::kern::Decision::Execute(p) = crate::kern::decide(
+            "computer what time is it and what is the date",
+            crate::kern::Mode::Live { apps: false },
+        )
+        .unwrap() else {
+            panic!()
+        };
+        p
+    }
+    #[test]
+    fn preflight_before_dispatch() {
+        let result = process(
+            permits(),
+            |a| {
+                ensure!(a != Action::Date, "missing capability");
+                Ok(())
+            },
+            |_| panic!("dispatched"),
+            || false,
+        );
+        assert!(result.failure.is_some() && result.completed.is_empty());
+    }
+    #[test]
+    fn stop_and_report_partial() {
+        let result = process(
+            permits(),
+            preflight,
+            |p| {
+                ensure!(p.action() != Action::Date, "unavailable");
+                execute(p)
+            },
+            || false,
+        );
+        assert_eq!(result.completed.len(), 1);
+        assert!(result.failure.is_some());
+        let stopped = std::cell::Cell::new(false);
+        let result = process(
+            permits(),
+            preflight,
+            |p| {
+                stopped.set(true);
+                execute(p)
+            },
+            || stopped.get(),
+        );
+        assert_eq!(result.completed.len(), 1);
+        assert_eq!(result.failure.unwrap().to_string(), "cancelled");
+        let mut called = 0;
+        let result = process(
+            permits(),
+            preflight,
+            |_| {
+                called += 1;
+                bail!("failed")
+            },
+            || false,
+        );
+        assert!(result.failure.is_some());
+        assert_eq!(called, 1);
+    }
     #[test]
     fn volume_is_bounded() {
         let s = "Volume: front-left: 65536 / 100% / 0.0 dB, front-right: 1310 / 2% / -1 dB";
