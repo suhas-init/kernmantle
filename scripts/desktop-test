@@ -13,6 +13,7 @@ exec_test() {
  xvfb-run -a dbus-run-session -- "$binary" isolated_calculator --ignored --nocapture
 }
 unset KM_TEST_MATE
+if command -v xfwm4 >/dev/null && test -x /usr/bin/mousepad; then xvfb-run -a dbus-run-session -- "$binary" isolated_windows --ignored --nocapture; fi
 exec_test
 if command -v mate-calc >/dev/null; then
  export KM_TEST_MATE=1

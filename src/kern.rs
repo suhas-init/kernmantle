@@ -233,6 +233,47 @@ pub fn calculator(command: &str, args: &[String]) -> Result<CalculatorPermit> {
         }
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowOp {
+    List,
+    Focus,
+    Maximize,
+    Restore,
+    Minimize,
+}
+pub struct WindowPermit(WindowOp, &'static str);
+impl WindowPermit {
+    pub fn consume(self) -> (WindowOp, &'static str) {
+        (self.0, self.1)
+    }
+}
+pub fn window(args: &[String]) -> Result<WindowPermit> {
+    use WindowOp::*;
+    ensure!(
+        args.len() >= 3 && args[1] == "--app",
+        "expected --app calculator or --app mousepad"
+    );
+    let path = match args[2].as_str() {
+        "calculator" => "/usr/bin/mate-calc",
+        "mousepad" => "/usr/bin/mousepad",
+        _ => bail!("unsupported application"),
+    };
+    if args.len() == 3 && args[0] == "list" {
+        return Ok(WindowPermit(List, path));
+    }
+    ensure!(
+        args[3..] == ["--apps", "--apply"],
+        "window actions require --apps --apply"
+    );
+    let op = match args[0].as_str() {
+        "focus" => Focus,
+        "maximize" => Maximize,
+        "restore" => Restore,
+        "minimize" => Minimize,
+        _ => bail!("unsupported window action"),
+    };
+    Ok(WindowPermit(op, path))
+}
 #[cfg(test)]
 mod tests {
     use super::*;

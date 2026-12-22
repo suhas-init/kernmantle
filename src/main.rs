@@ -26,6 +26,8 @@ const HELP: &str = "Kernmantle · offline English voice control for Linux
   km demo                                  Preview three built-in speech clips
   km doctor [--desktop | --json]           Full checks or desktop capabilities
   km apps [--json]                         Launch targets and untrusted desktop inventory
+  km window list --app calculator          Check calculator or mousepad on X11
+  km window OP --app mousepad --apps --apply    focus, maximize, minimize, restore
   km inspect --app calculator              Inspect running MATE Calculator
   km calculate --apps --apply --confirm-two-plus-two    Enter 2+2 on a blank display
   km status KEY                            battery memory disk cpu uptime volume network
@@ -235,6 +237,11 @@ fn main() -> Result<()> {
         "help" | "--help" | "-h" => println!("{HELP}"),
         "--version" => println!("km {}", env!("CARGO_PKG_VERSION")),
         "commands" if rest.is_empty() => println!("{COMMANDS}"),
+        "window" => {
+            let permit = kern::window(rest)?;
+            ctrlc::set_handler(|| STOP.store(true, Ordering::SeqCst))?;
+            println!("{}", desktop::windows::execute(permit)?);
+        }
         "inspect" | "calculate" => {
             let permit = kern::calculator(command, rest)?;
             ctrlc::set_handler(|| STOP.store(true, Ordering::SeqCst))?;

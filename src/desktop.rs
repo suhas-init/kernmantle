@@ -2,6 +2,7 @@ pub mod apps;
 mod bus;
 pub mod calculator;
 pub mod system;
+pub mod windows;
 
 use crate::mantle;
 use anyhow::Result;
@@ -45,19 +46,9 @@ fn socket(key: &str, default: &str) -> State {
     }
 }
 
-fn session() -> (State, State) {
-    let wayland = socket("WAYLAND_DISPLAY", "wayland-0");
-    let x = if env::var("DISPLAY").is_ok_and(|s| {
-        s.starts_with(':') && s[1..].bytes().all(|b| b.is_ascii_digit() || b == b'.')
-    }) {
-        present(x11rb::connect(None).is_ok())
-    } else {
-        Unavailable
-    };
-    (wayland, x)
-}
 pub fn graphical() -> bool {
-    matches!(session(), (Available, _) | (_, Available))
+    matches!(socket("WAYLAND_DISPLAY", "wayland-0"), Available)
+        || matches!(windows::probe().0, Available)
 }
 type Report = BTreeMap<&'static str, State>;
 async fn services(r: &mut Report) -> Result<()> {
@@ -122,15 +113,20 @@ async fn services(r: &mut Report) -> Result<()> {
 }
 pub fn doctor(machine: bool) {
     let mut r = Report::new();
-    let (wayland, x) = session();
+    let wayland = socket("WAYLAND_DISPLAY", "wayland-0");
+    let (x, xwayland, wm) = windows::probe();
     let w = matches!(wayland, Available);
     let x11 = matches!(x, Available);
     r.insert("wayland_socket", wayland);
     r.insert("x11", x);
-    r.insert("xwayland", if w && x11 { Degraded } else { Unknown });
+    r.insert("xwayland", if xwayland { Available } else { Unknown });
     r.insert(
         "window_management",
-        if w || !x11 { Unsupported } else { Unknown },
+        if w || xwayland || windows::x11_only().is_err() {
+            Unsupported
+        } else {
+            wm
+        },
     );
     r.insert("pipewire_socket", socket("PIPEWIRE_REMOTE", "pipewire-0"));
     r.insert("pulse_output", present(mantle::output_status().is_ok()));
