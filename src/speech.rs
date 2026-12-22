@@ -80,11 +80,14 @@ impl Engine {
         verify(&dir)?;
         let path = |i: usize| dir.join(FILES[i].0).into_os_string().into_string().ok();
         ensure!(dir.to_str().is_some(), "model directory must be UTF-8");
+        // Sherpa prunes token alternatives before adding contextual scores.
+        // Keep enough paths for multi-token words like COMPUTER. Bias whole
+        // phrases, including refusals, without constraining the transcript.
         let mut cfg = OnlineRecognizerConfig {
             decoding_method: Some("modified_beam_search".into()),
-            max_active_paths: 4,
+            max_active_paths: 8,
             hotwords_buf: Some(include_bytes!("vocabulary.txt").to_vec()),
-            hotwords_score: 3.0,
+            hotwords_score: 4.0,
             ..Default::default()
         };
         // The pinned encoder identifies itself as zipformer2. Avoid a second ONNX session for auto-detection.
@@ -112,7 +115,8 @@ impl Engine {
     }
 
     pub fn finish(&self, stream: OnlineStream) -> Result<String> {
-        // Flush the acoustic lookahead without waiting for another second of real audio.
+        // Preserve delayed final tokens (including an incomplete second
+        // clause). One 320 ms chunk plus lookahead lost trailing words.
         self.feed(&stream, &[0.; RATE as usize * 3 / 4]);
         stream.input_finished();
         while !crate::cancelled() && self.0.is_ready(&stream) {
