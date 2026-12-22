@@ -164,13 +164,27 @@ impl Capture {
             let stop = &abort;
             let worker = scope.spawn(move || {
                 let stream = engine.stream();
+                let mut replay = Some(Vec::new());
                 for frame in rx {
                     if stop.load(Ordering::Acquire) || cancelled() || Instant::now() >= deadline {
                         break;
                     }
+                    // Allocate only after onset. Discard the entire replay
+                    // on overflow, never decode a truncated prefix.
+                    if let Some(audio) = &mut replay {
+                        const LIMIT: usize = 3 * RATE as usize;
+                        if audio.is_empty() {
+                            audio.reserve_exact(LIMIT);
+                        }
+                        if audio.len() + FRAME <= LIMIT {
+                            audio.extend_from_slice(&frame);
+                        } else {
+                            replay = None;
+                        }
+                    }
                     engine.feed(&stream, &frame);
                 }
-                stream
+                (stream, replay)
             });
             let turn = self.collect(deadline, &tx);
             self.accepting.store(false, Ordering::Release);
@@ -187,7 +201,7 @@ impl Capture {
             }
             Ok((stream, turn?))
         })?;
-        let (stream, Some((end, zeros))) = result else {
+        let ((stream, replay), Some((end, zeros))) = result else {
             return Ok(None);
         };
         if cancelled() || Instant::now() >= deadline {
@@ -197,7 +211,7 @@ impl Capture {
             end.elapsed() < FRESH,
             "speech decoder fell behind; no action taken"
         );
-        let text = engine.finish_after_silence(stream, zeros);
+        let text = engine.finish_live(stream, zeros, replay.as_deref(), deadline);
         if cancelled() || Instant::now() >= deadline {
             return Ok(None);
         }

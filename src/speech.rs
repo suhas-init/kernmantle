@@ -118,11 +118,7 @@ impl Engine {
         self.finish_after_silence(stream, 0)
     }
 
-    pub(super) fn finish_after_silence(
-        &self,
-        stream: OnlineStream,
-        trailing_zeros: usize,
-    ) -> Result<String> {
+    fn finish_after_silence(&self, stream: OnlineStream, trailing_zeros: usize) -> Result<String> {
         // Preserve delayed final tokens (including an incomplete second
         // clause). One 320 ms chunk plus lookahead lost trailing words.
         // Credit only digital silence already sent to the recognizer. Quiet
@@ -145,6 +141,56 @@ impl Engine {
             .trim()
             .to_ascii_lowercase();
         Ok(text)
+    }
+
+    pub(super) fn finish_live(
+        &self,
+        stream: OnlineStream,
+        zeros: usize,
+        replay: Option<&[f32]>,
+        deadline: std::time::Instant,
+    ) -> Result<String> {
+        let primary = self.finish_after_silence(stream, zeros)?;
+        if let Some(audio) = replay {
+            return Ok(self.check_stop(primary, audio, deadline));
+        }
+        Ok(primary)
+    }
+
+    // Only a KERN stop can replace a refusal. This pass never issues a
+    // permit, retries a valid command or chooses a substring of the audio.
+    fn check_stop(&self, primary: String, audio: &[f32], deadline: std::time::Instant) -> String {
+        use crate::kern::{decide, Decision, Mode};
+        use std::time::{Duration, Instant};
+
+        let now = Instant::now();
+        if now >= deadline || crate::cancelled() || decide(&primary, Mode::Preview).is_ok() {
+            return primary;
+        }
+        let limit = deadline.min(now + Duration::from_secs(1));
+        let retry = self
+            .0
+            .create_stream_with_hotwords("STOP :6/LISTENING :6/CANCEL :6");
+        // Move chunk boundaries by half a 320 ms encoder step.
+        retry.accept_waveform(RATE as i32, &[0.; RATE as usize * 16 / 100]);
+        retry.accept_waveform(RATE as i32, audio);
+        retry.accept_waveform(RATE as i32, &[0.; RATE as usize * 3 / 4]);
+        retry.input_finished();
+        while self.0.is_ready(&retry) {
+            if crate::cancelled() || Instant::now() >= limit {
+                return primary;
+            }
+            self.0.decode(&retry);
+        }
+        if let Some(result) = self.0.get_result(&retry) {
+            let candidate = result.text.trim().to_ascii_lowercase();
+            if Instant::now() < limit
+                && matches!(decide(&candidate, Mode::Preview), Ok(Decision::Stop))
+            {
+                return candidate;
+            }
+        }
+        primary
     }
 
     pub fn wav(&self, reader: impl io::Read) -> Result<String> {
@@ -186,6 +232,30 @@ mod tests {
     use super::*;
     use crate::kern::{decide, Decision, Mode};
     use std::process::Command;
+
+    #[test]
+    #[ignore = "requires the pinned English model"]
+    fn cancellation_retry_never_promotes_actions() -> Result<()> {
+        use std::time::{Duration, Instant};
+        let engine = Engine::load()?;
+        let check = |primary: &str, wav: &[u8]| -> Result<String> {
+            let pcm = hound::WavReader::new(wav)?
+                .samples::<i16>()
+                .map(|x| x.map(|v| v as f32 / 32768.))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(engine.check_stop(
+                primary.into(),
+                &pcm,
+                Instant::now() + Duration::from_secs(2),
+            ))
+        };
+        let stop = include_bytes!("../assets/demo-stop.wav");
+        let mute = include_bytes!("../assets/demo-mute.wav");
+        assert_eq!(check("unrecognized", stop)?, "stop listening");
+        assert_eq!(check("computer do not mute", mute)?, "computer do not mute");
+        assert_eq!(check("computer mute", stop)?, "computer mute");
+        Ok(())
+    }
 
     // Reproduce the synthetic comparison without retaining speech on disk.
     #[test]
