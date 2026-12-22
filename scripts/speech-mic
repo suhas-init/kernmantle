@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""Time the existing isolated smoke test without changing its assertions."""
+import os
+from pathlib import Path
+import runpy
+import time
+
+root = Path(__file__).resolve().parents[1]
+smoke = runpy.run_path(str(root/"scripts/smoke"))
+wait = smoke["wait_for"]
+times = []
+
+
+def ticks(pid):
+    # Include the recorder, exclude the audio server and harness.
+    stat = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    return int(stat[11]) + int(stat[12])
+
+
+def observe(child, expected, timeout=35):
+    wait(child, expected, timeout)
+    now = time.monotonic()
+    if not times:
+        children = Path(f"/proc/{child.pid}/task/{child.pid}/children").read_text().split()
+        pids = [child.pid, *children]
+        start = sum(map(ticks, pids))
+        time.sleep(5)
+        elapsed = time.monotonic() - now
+        used = (sum(map(ticks, pids))-start) / os.sysconf("SC_CLK_TCK")
+        print(f"Idle km + recorder {used/elapsed:.2%} of one core")
+        for line in Path(f"/proc/{child.pid}/status").read_text().splitlines():
+            if line.startswith("VmHWM:"):
+                print("km", line)
+    elif expected == "Listening":
+        print(f"Turnaround {(now-times[-1])*1000:.0f} ms")
+    times.append(now)
+
+
+smoke["test"].__globals__["wait_for"] = observe
+smoke["main"]()
