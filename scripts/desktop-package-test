@@ -1,0 +1,37 @@
+#!/bin/sh
+# Inspect an unsigned local build without installing it or invoking maintainer scripts.
+set -eu
+test "$#" -eq 1 || { echo "usage: $0 path/to/package.deb" >&2; exit 2; }
+deb=$(realpath "$1")
+(cd "$(dirname "$deb")" && sha256sum -c "$(basename "$deb").sha256")
+root=$(mktemp -d)
+trap 'rm -rf "$root"' EXIT
+dpkg-deb -f "$deb" Package Version Architecture Depends
+test "$(dpkg-deb -f "$deb" Package)" = kernmantle
+test "$(dpkg-deb -f "$deb" Architecture)" = amd64
+dpkg-deb -e "$deb" "$root/DEBIAN"
+dpkg-deb -x "$deb" "$root"
+test -z "$(find "$root/DEBIAN" -type f ! -name control -print -quit)"
+test ! -e "$root/etc"
+test ! -e "$root/usr/lib/systemd"
+km="$root/usr/bin/km"
+docs="$root/usr/share/doc/kernmantle"
+test -x "$km"
+for file in copyright rust-licenses.txt onnxruntime.txt kissfft.txt kaldifst.txt INSTALL.md UI.md DESKTOP.md; do
+    test -s "$docs/$file"
+done
+test -s "$root/usr/share/kernmantle/en/README.md"
+unset KM_MODEL_DIR
+"$km" demo
+"$km" status memory
+menu="$root/usr/share/applications/kernmantle.desktop"
+if test -e "$menu"; then
+    desktop-file-validate "$menu"
+    grep -Fxq 'Exec=/usr/bin/km gui' "$menu"
+    dpkg-deb -f "$deb" Depends | grep -q gir1.2-gtk-3.0
+    test -s "$root/usr/share/kernmantle/kernmantle.py"
+    "$(dirname "$0")/desktop-ui-test" "$km"
+else
+    test ! -e "$root/usr/share/kernmantle/kernmantle.py"
+    if "$km" gui; then exit 1; fi
+fi

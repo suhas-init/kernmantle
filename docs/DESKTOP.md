@@ -25,7 +25,7 @@ have no speech accuracy guarantee. No desktop content enters the parser.
   visible name grants launch authority. Only exact built-in phrases resolve
   to fixed executable priorities in `mantle::app_path`. No dictated arguments.
   Installed targets are separate from the inventory. Lookups use filesystem
-  metadata on demand. Launch success means dispatch, not UI readiness.
+  metadata on demand. Direct launches report process verification when the executable inode matches. Wrappers report dispatch only. Neither proves window readiness.
 * `km status KEY` accepts battery, memory, disk, cpu, uptime, volume or network.
   Uses system batteries in sysfs, MemAvailable, root statvfs, a 60 ms procfs
   sample, uptime, local pactl and non-loopback operational state. Link up
@@ -84,11 +84,11 @@ X11 provide no atomic check-and-act transaction. Avoid concurrent input.
 ## Build and validation
 
 Use Debian 13 amd64, Rust 1.85.1 and the base build prerequisites. No new
-system development headers. Shared changes are Cargo.toml and Cargo.lock
-only. Direct Rust additions are zbus, async-io, futures-lite, x11rb,
-x11rb-protocol, rustix and serde_json. Use the release profile. On this
-host the normal debug link failed with unresolved Sherpa symbols. A local
-linker workaround was used for intermediate tests only.
+system development headers. Phase 3B added zbus, async-io, futures-lite,
+x11rb, x11rb-protocol, rustix and serde_json. Phase 4B changed build.rs to
+group the existing pinned archives after Rust linker inputs, fixing the
+debug profile without another speech runtime. See [UI](UI.md) and
+[installation](INSTALL.md) for the optional native interface and packages.
 
 Optional Debian test/runtime packages include dbus-daemon, at-spi2-core,
 xvfb, xauth, python3-gi, gir1.2-gtk-3.0, mate-calc, mousepad, xfwm4,
@@ -118,16 +118,16 @@ The test harness pins the spawned executable and checks its PID. The
 production calculator path is fixed. Temporary Debian packages were
 extracted outside the checkout for testing here.
 
-On this host 24 default tests passed. All three ignored tests passed
+On this host 26 default tests passed in each profile. All three ignored tests passed
 separately. Real GTK and MATE Calculator both verified 2+2=4 and refused
 a repeat on nonempty output. Fixture cases also denied password, disabled,
 duplicate and replaced controls. Real Mousepad under XFWM verified
 maximize, restore, minimize and focus. Flite returned 15/48 exact and
 rejected 16 distractors. The private PulseAudio smoke test verified mute
 and stop on its own. A concurrent run hit the stale microphone guard.
-No physical mic, personal GUI, live voice launch or portal grant was tested.
+No physical microphone, personal desktop, voice app launch or portal grant was tested.
 
-Warm release measurements on four CPU quota cores, 11-process medians
+Phase 3B warm release measurements on four CPU quota cores, 11-process medians
 including startup, were 7.81 ms for 53 desktop entries, 4.04 ms for headless
 doctor JSON, 2.82–3.62 ms for non-audio system queries except CPU at
 65.90 ms. In-process means over 10,000 iterations were 0.28 µs for parsing
@@ -137,7 +137,14 @@ measurement. No background daemon or persistent cache.
 
 ## Integration
 
-Review the feature branch against e4b6d08. Reconcile Cargo dependencies
-and CLI/permit dispatch with any parallel changes, retain the existing
-speech and microphone APIs, then rerun the locked release and isolated
-checks above. No model, speech vocabulary, CI or package changes.
+Integrate this branch with the speech work in the primary checkout. Keep
+the existing model checks and streaming API. Speech documentation at
+d794b55 retains the same model and interfaces. Preserve the first-frame
+`Listening ·` signal from Capture::listen for the GUI and all KERN prefix
+and permission checks. Keep the linker ordering in build.rs, desktop branch
+Cargo dependencies, optional package files and one-turn worker flags.
+Run the locked builds and tests in both profiles. Run the isolated GUI,
+audio and speech checks sequentially. Filter ignored speech tests by name
+so the private desktop fixtures run only through their isolation script.
+No shared undo history is kept. PulseAudio and EWMH lack atomic conditional
+restore here, so undo could overwrite a separate manual change.
