@@ -1,0 +1,139 @@
+//! Optional GTK shell. The only command input remains the microphone.
+use crate::{mantle, speech, STOP};
+use anyhow::{ensure, Context, Result};
+use std::{
+    env, fs,
+    io::Read,
+    os::{
+        linux::net::SocketAddrExt,
+        unix::{
+            fs::MetadataExt,
+            net::{SocketAddr, UnixDatagram},
+            process::CommandExt,
+        },
+    },
+    process::Command,
+    sync::atomic::Ordering,
+};
+
+pub fn open() -> Result<()> {
+    let exe = env::current_exe()?;
+    let prefix = exe
+        .parent()
+        .and_then(|dir| dir.parent())
+        .context("missing installation directory")?;
+    let script = if prefix.ends_with("target") {
+        prefix.join("../src/ui/kernmantle.py")
+    } else {
+        prefix.join("share/kernmantle/kernmantle.py")
+    };
+    ensure!(
+        script.is_file(),
+        "GUI unavailable. Install the desktop package or use km help."
+    );
+    Err(Command::new("/usr/bin/python3")
+        .arg("-I")
+        .arg(script)
+        .arg(exe)
+        .exec())
+    .context("cannot start desktop interface")
+}
+
+// Kernel lifetime lock, shared by the CLI and all graphical instances.
+// No stale lock file, server thread or network listener.
+pub fn claim() -> Result<UnixDatagram> {
+    let uid = fs::metadata("/proc/self")?.uid();
+    let addr = SocketAddr::from_abstract_name(format!("kernmantle-listen-{uid}"))?;
+    UnixDatagram::bind_addr(&addr).context("another listening session is active")
+}
+
+pub fn watch_parent() {
+    // A private pipe owned by GTK. Neither bytes nor EOF can authorize a command.
+    std::thread::spawn(|| {
+        let _ = std::io::stdin().read_exact(&mut [0]);
+        STOP.store(true, Ordering::SeqCst);
+    });
+}
+
+pub fn checks() -> serde_json::Value {
+    let model = speech::verify(&speech::model_dir()).is_ok();
+    let microphone = if mantle::binary("parec").is_none() || mantle::binary("pactl").is_none() {
+        "missing"
+    } else if mantle::source().is_ok() {
+        "available"
+    } else {
+        "unavailable"
+    };
+    serde_json::json!({"model":model,"microphone":microphone,"speech":mantle::binary("espeak-ng").is_some(),"media":mantle::binary("playerctl").is_some()})
+}
+
+pub fn event(state: &str, message: &str) {
+    println!("{}", serde_json::json!({"state":state,"message":message}));
+}
+
+// Keep arbitrary native error details, environment paths and transcripts
+// out of the UI. Permissions still come exclusively from KERN.
+pub fn failure(err: &anyhow::Error) {
+    let reason = format!("{err:#}");
+    let (state, detail) = if reason.contains("app launches disabled") {
+        (
+            "Permission required",
+            "App launches are off. Enable them for one live command in Settings.",
+        )
+    } else if reason.contains("before the command") {
+        ("Error", "Say “computer” before the command.")
+    } else if reason.contains("not installed") {
+        ("Unsupported", "The approved application is not installed.")
+    } else if reason.contains("another listening") {
+        ("Error", "Another session is listening. Stop it first.")
+    } else if reason.contains("timed out") {
+        (
+            "Error",
+            "Timed out. Check the microphone or desktop service and try again.",
+        )
+    } else if reason.contains("unverified") || reason.contains("verification failed") {
+        (
+            "Error",
+            "The action may have run, but verification failed. Check before retrying.",
+        )
+    } else if reason.contains("speech output failed") {
+        ("Error", "Action completed. Spoken feedback failed.")
+    } else if reason.contains("player") {
+        (
+            "Unsupported",
+            "Check playerctl and use exactly one active media player.",
+        )
+    } else if reason.contains("pactl")
+        || reason.contains("microphone")
+        || reason.contains("recorder")
+    {
+        (
+            "Error",
+            "Check the local audio service and microphone, then refresh diagnostics.",
+        )
+    } else if reason.contains("cancelled") {
+        (
+            "Paused",
+            "Cancelled. Already dispatched actions may finish.",
+        )
+    } else if reason.contains("unknown command")
+        || reason.contains("English command")
+        || reason.contains("speech recognized")
+    {
+        (
+            "Error",
+            "Command not recognized. Try “computer what time is it”.",
+        )
+    } else {
+        (
+            "Error",
+            "Request failed. Check Commands and refresh diagnostics.",
+        )
+    };
+    let prefix = if reason.contains("completed 1 of 2") {
+        "One of two steps completed. "
+    } else {
+        ""
+    };
+    event(state, &format!("{prefix}{detail}"));
+}

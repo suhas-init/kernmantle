@@ -134,6 +134,9 @@ async fn services(r: &mut Report) -> Result<()> {
     Ok(())
 }
 pub fn doctor(machine: bool) {
+    report(machine, None)
+}
+pub fn report(machine: bool, checks: Option<serde_json::Value>) {
     let mut r = Report::new();
     let wayland = socket("WAYLAND_DISPLAY", "wayland-0");
     let (x, xwayland, wm) = windows::probe();
@@ -204,10 +207,11 @@ pub fn doctor(machine: bool) {
     };
     if machine {
         let caps: BTreeMap<_, _> = r.iter().map(|(k, s)| (k, format!("{s:?}"))).collect();
-        println!(
-            "{}",
-            json!({"distribution":os,"desktop_hint":hint,"session":kind,"capabilities":caps,"installed":installed})
-        );
+        let mut data = json!({"distribution":os,"desktop_hint":hint,"session":kind,"capabilities":caps,"installed":installed});
+        if let Some(v) = checks {
+            data["checks"] = v;
+        }
+        println!("{data}");
     } else {
         println!("Linux {os} · {kind} · desktop hint {hint}");
         for (key, status) in r {
