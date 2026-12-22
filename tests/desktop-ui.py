@@ -188,6 +188,32 @@ def denied(w):
     print("PASS app permission refusal")
 
 
+def spoken_turn(w):
+    # A real sink input on the private server is stronger evidence than
+    # a "Speaking" label alone. No microphone should overlap playback.
+    run("pactl", "set-sink-volume", "test_output", "40%")
+    w.settings.clicked()
+    w.spoken.set_active(True)
+    w.persist()
+    w.live.set_active(True)
+    w.settings.clicked()
+    listening(w)
+    time.sleep(0.5)
+    run("paplay", "-d", "test_input", "--latency-msec=40", ROOT / "assets/demo-volume.wav")
+    wait(lambda: w.state.get_text() == "Speaking" or w.child is None)
+    assert w.child and not inputs(), w.detail.get_text()
+    wait(lambda: bool(run("pactl", "list", "short", "sink-inputs")), 3)
+    assert not inputs()
+    wait(lambda: w.child is None)
+    assert w.state.get_text() == "Ready" and "Volume 45 percent." in w.detail.get_text()
+    assert "45%" in run("pactl", "get-sink-volume", "test_output")
+    assert not inputs() and "PREVIEW" in w.mode.get_text()
+    w.settings.clicked()
+    w.reset()
+    w.settings.clicked()
+    print("PASS live volume, verified GUI result and local speech playback without capture")
+
+
 def sessions():
     w = window()
     assert w.listen.get_sensitive() and not inputs()
@@ -201,22 +227,29 @@ def sessions():
     assert ui.load()[0] == ui.DEFAULTS and not w.apps.get_active()
     w.settings.clicked()
     turn(w, False)
+    if w.can_speak:
+        spoken_turn(w)
+    else:
+        print("SKIP spoken turn (espeak-ng unavailable)")
     turn(w, True)
     denied(w)
     fds = lambda: len(list(Path("/proc/self/fd").iterdir()))
     before = fds()
-    for close in (False, False, True):
+    for method in ("Stop", "SIGINT", "Close"):
+        close = method == "Close"
         pid = listening(w)
         other = sp.run([KM, "listen", "--once"], capture_output=True, timeout=3)
         assert other.returncode and b"another listening session" in other.stderr
         start = time.monotonic()
         if close:
             w.close()
+        elif method == "SIGINT":
+            os.kill(pid, signal.SIGINT)
         else:
             w.stop.clicked()
         wait(lambda: w.child is None, 4)
         assert not inputs() and not Path(f"/proc/{pid}").exists()
-        print("Close" if close else "Stop", round((time.monotonic()-start)*1000), "ms", flush=True)
+        print(method, round((time.monotonic()-start)*1000), "ms", flush=True)
         assert close or w.state.get_text() == "Paused"
     print("FD delta", fds()-before)
     assert fds() <= before+1

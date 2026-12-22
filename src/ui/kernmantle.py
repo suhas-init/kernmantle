@@ -381,7 +381,9 @@ class Assistant(Gtk.Window):
         if self.timer:
             GLib.source_remove(self.timer)
             self.timer = None
-        if self.stopping:
+        # A terminal SIGINT can stop the Rust worker independently of GTK.
+        if self.stopping or (child.get_successful() and not self.checking
+                             and self.state.get_text() in ("Listening", "Processing")):
             self.state.set_text("Paused")
             self.detail.set_text("Stopped. Already dispatched actions may finish.")
         elif not child.get_successful() or self.state.get_text() == "Checking setup…":
