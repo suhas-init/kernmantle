@@ -80,11 +80,14 @@ impl Engine {
         verify(&dir)?;
         let path = |i: usize| dir.join(FILES[i].0).into_os_string().into_string().ok();
         ensure!(dir.to_str().is_some(), "model directory must be UTF-8");
+        // Sherpa prunes token alternatives before adding contextual scores.
+        // Keep enough paths for multi-token words like COMPUTER. Bias whole
+        // phrases, including refusals, without constraining the transcript.
         let mut cfg = OnlineRecognizerConfig {
             decoding_method: Some("modified_beam_search".into()),
-            max_active_paths: 4,
+            max_active_paths: 8,
             hotwords_buf: Some(include_bytes!("vocabulary.txt").to_vec()),
-            hotwords_score: 3.0,
+            hotwords_score: 4.0,
             ..Default::default()
         };
         // The pinned encoder identifies itself as zipformer2. Avoid a second ONNX session for auto-detection.
@@ -112,8 +115,19 @@ impl Engine {
     }
 
     pub fn finish(&self, stream: OnlineStream) -> Result<String> {
-        // Flush the acoustic lookahead without waiting for another second of real audio.
-        self.feed(&stream, &[0.; RATE as usize * 3 / 4]);
+        self.finish_after_silence(stream, 0)
+    }
+
+    fn finish_after_silence(&self, stream: OnlineStream, trailing_zeros: usize) -> Result<String> {
+        // Preserve delayed final tokens (including an incomplete second
+        // clause). One 320 ms chunk plus lookahead lost trailing words.
+        // Credit only digital silence already sent to the recognizer. Quiet
+        // speech or noisy microphone samples must get the full lookahead.
+        const FLUSH: usize = RATE as usize * 3 / 4;
+        let padding = FLUSH.saturating_sub(trailing_zeros);
+        if padding > 0 {
+            self.feed(&stream, &[0.; FLUSH][..padding]);
+        }
         stream.input_finished();
         while !crate::cancelled() && self.0.is_ready(&stream) {
             self.0.decode(&stream);
@@ -127,6 +141,56 @@ impl Engine {
             .trim()
             .to_ascii_lowercase();
         Ok(text)
+    }
+
+    pub(super) fn finish_live(
+        &self,
+        stream: OnlineStream,
+        zeros: usize,
+        replay: Option<&[f32]>,
+        deadline: std::time::Instant,
+    ) -> Result<String> {
+        let primary = self.finish_after_silence(stream, zeros)?;
+        if let Some(audio) = replay {
+            return Ok(self.check_stop(primary, audio, deadline));
+        }
+        Ok(primary)
+    }
+
+    // Only a KERN stop can replace a refusal. This pass never issues a
+    // permit, retries a valid command or chooses a substring of the audio.
+    fn check_stop(&self, primary: String, audio: &[f32], deadline: std::time::Instant) -> String {
+        use crate::kern::{decide, Decision, Mode};
+        use std::time::{Duration, Instant};
+
+        let now = Instant::now();
+        if now >= deadline || crate::cancelled() || decide(&primary, Mode::Preview).is_ok() {
+            return primary;
+        }
+        let limit = deadline.min(now + Duration::from_secs(1));
+        let retry = self
+            .0
+            .create_stream_with_hotwords("STOP :6/LISTENING :6/CANCEL :6");
+        // Move chunk boundaries by half a 320 ms encoder step.
+        retry.accept_waveform(RATE as i32, &[0.; RATE as usize * 16 / 100]);
+        retry.accept_waveform(RATE as i32, audio);
+        retry.accept_waveform(RATE as i32, &[0.; RATE as usize * 3 / 4]);
+        retry.input_finished();
+        while self.0.is_ready(&retry) {
+            if crate::cancelled() || Instant::now() >= limit {
+                return primary;
+            }
+            self.0.decode(&retry);
+        }
+        if let Some(result) = self.0.get_result(&retry) {
+            let candidate = result.text.trim().to_ascii_lowercase();
+            if Instant::now() < limit
+                && matches!(decide(&candidate, Mode::Preview), Ok(Decision::Stop))
+            {
+                return candidate;
+            }
+        }
+        primary
     }
 
     pub fn wav(&self, reader: impl io::Read) -> Result<String> {
@@ -168,6 +232,30 @@ mod tests {
     use super::*;
     use crate::kern::{decide, Decision, Mode};
     use std::process::Command;
+
+    #[test]
+    #[ignore = "requires the pinned English model"]
+    fn cancellation_retry_never_promotes_actions() -> Result<()> {
+        use std::time::{Duration, Instant};
+        let engine = Engine::load()?;
+        let check = |primary: &str, wav: &[u8]| -> Result<String> {
+            let pcm = hound::WavReader::new(wav)?
+                .samples::<i16>()
+                .map(|x| x.map(|v| v as f32 / 32768.))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(engine.check_stop(
+                primary.into(),
+                &pcm,
+                Instant::now() + Duration::from_secs(2),
+            ))
+        };
+        let stop = include_bytes!("../assets/demo-stop.wav");
+        let mute = include_bytes!("../assets/demo-mute.wav");
+        assert_eq!(check("unrecognized", stop)?, "stop listening");
+        assert_eq!(check("computer do not mute", mute)?, "computer do not mute");
+        assert_eq!(check("computer mute", stop)?, "computer mute");
+        Ok(())
+    }
 
     // Reproduce the synthetic comparison without retaining speech on disk.
     #[test]
@@ -246,3 +334,6 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod bench;

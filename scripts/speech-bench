@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""Score synthetic, in-memory clips via the release unit-test binary."""
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import struct
+import subprocess as sp
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+DEV = """computer volume up
+computer turn up the volume
+computer volume down
+computer turn down the volume
+computer open files
+computer open text editor
+computer what time is it
+computer pause music
+stop listening
+computer play music
+computer mute
+computer open calculator and volume down""".splitlines()
+NEG = """computer do not mute
+computer never play music
+computer do not open files
+volume up
+computer stop the music please
+open calculator
+a computer can play music
+the computer is on mute
+computer never open terminal
+my computer can play music
+computer please don't delete anything
+computer mute and execute an unknown command
+computer computer mute
+computer open
+computer mute and
+computer don't unmute""".splitlines()
+HOLD = """computer open firefox
+computer open the terminal
+computer open file manager
+computer open the calculator
+computer mute audio
+computer unmute
+computer increase volume
+computer decrease volume
+computer resume playback
+computer pause playback
+computer next track
+computer previous song
+computer tell me the time
+computer what day is it
+computer open browser and pause music
+cancel
+stop""".splitlines()
+
+
+# Additional splits are separate to preserve the Phase 3A denominators.
+FRESH = """computer open terminal
+computer open the text editor
+computer mute sound
+computer unmute audio
+computer resume music
+computer next song
+computer previous track
+computer what is the date
+computer open files and tell me the time
+computer pause music and mute audio
+computer cancel
+computer stop listening""".splitlines()
+DESKTOP = """computer open chromium
+computer open thunar
+computer open dolphin
+computer open visual studio code
+computer open gnome files
+computer open settings
+computer open system monitor
+computer open mate calculator
+computer open firefox and calculator
+computer what is my battery percentage
+computer is my laptop charging
+computer how much memory is available
+computer how much disk space is available
+computer what is my cpu usage
+computer what is my system uptime
+computer what is the current volume
+computer is my audio muted
+computer is the internet connected""".splitlines()
+UNSUPPORTED = """computer maximize calculator
+computer minimize mousepad
+computer focus terminal
+computer restore calculator
+computer calculate two plus two
+computer open calculator and calculate two plus two
+computer do not open chromium
+computer open terminal and never mute""".splitlines()
+
+
+def cases(split):
+    if split == "fresh":
+        for voice, effect in (("rms", "volume=0.35,adelay=173"),
+                              ("slt", "atempo=0.94,adelay=81")):
+            for phrase in FRESH:
+                yield voice, phrase, effect, True
+    elif split == "desktop":
+        for phrase in DESKTOP:
+            # Score against whichever KERN is linked. Unknown on speech alone.
+            yield "slt", phrase, "adelay=150", None
+    elif split == "unsupported":
+        for phrase in UNSUPPORTED:
+            yield "rms", phrase, "adelay=190", False
+    elif split == "dev":
+        for voice in ("awb", "kal", "rms", "slt"):
+            for phrase in DEV:
+                yield voice, phrase, "adelay=240,apad=pad_dur=0.6", True
+    elif split == "negative":
+        for voice in ("rms", "slt", "awb", "kal"):
+            for phrase in NEG:
+                yield voice, phrase, "anull", False
+    else:
+        for voice, effect in (("kal16", "adelay=113"), ("awb", "atempo=1.08,adelay=37"),
+                              ("slt", "volume=0.15,adelay=309")):
+            for phrase in HOLD:
+                yield voice, phrase, effect, True
+
+
+def synth(voice, phrase, effect):
+    # A text file avoids quoting ambiguities in contractions. No audio files.
+    with tempfile.NamedTemporaryFile(dir="/tmp") as f:
+        f.write(phrase.encode())
+        f.flush()
+        src = f"flite=textfile={f.name}:voice={voice}"
+        return sp.check_output(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", src,
+                                "-af", "aresample=16000," + effect, "-f", "s16le", "-"])
+
+
+def distance(ref, hyp):
+    row = list(range(len(hyp) + 1))
+    for i, a in enumerate(ref, 1):
+        prev, row = row, [i]
+        for j, b in enumerate(hyp, 1):
+            row.append(min(prev[j]+1, row[-1]+1, prev[j-1]+(a != b)))
+    return row[-1]
+
+
+def binary():
+    output = sp.check_output(["cargo", "test", "--locked", "--release", "--bin", "km",
+                              "--no-run", "--message-format=json"], text=True)
+    return next(x["executable"] for x in map(json.loads, output.splitlines())
+                if x.get("executable"))
+
+
+def main():
+    os.chdir(ROOT)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("split", choices=["dev", "negative", "held", "fresh", "desktop", "unsupported"])
+    parser.add_argument("--verbose", action="store_true")
+    args = parser.parse_args()
+    exe = binary()
+    corpus = list(cases(args.split))
+    data = bytearray()
+    seconds = 0
+    for voice, phrase, effect, _ in corpus:
+        pcm = synth(voice, phrase, effect)
+        if not pcm:
+            raise RuntimeError("empty synthesis")
+        data.extend(struct.pack("<I", len(pcm)//2) + phrase.encode().ljust(160) + pcm)
+        seconds += len(pcm)/32000
+    env = dict(os.environ, KM_BENCH_INPUT="1")
+    env.setdefault("KM_MODEL_DIR", str(ROOT/"models/en-20230626"))
+    cpu = os.times()
+    with sp.Popen([exe, "--ignored", "--exact", "speech::bench::measure", "--nocapture"],
+                  stdin=sp.PIPE, stdout=sp.PIPE, env=env) as p:
+        output = p.communicate(data + bytes(4))[0].decode().splitlines()
+        if p.returncode:
+            raise RuntimeError(output[-5:])
+    after = os.times()
+    cpu_s = after.children_user + after.children_system - cpu.children_user - cpu.children_system
+    print(next(s for s in output if s.startswith("LOAD ")), "ms")
+    print(next(s for s in output if s.startswith("VmHWM:")))
+    rows = [s.split("\t") for s in output if s.startswith("ROW\t")]
+    exact = correct = wrong = false = rejected = errors = words = prefix = required = stops = cancelled = 0
+    supported = 0
+    for (voice, ref, _, positive), (_, _, _, want, got, hyp) in zip(corpus, rows, strict=True):
+        if positive is None:
+            positive = want != "-"
+        supported += positive
+        if positive != (want != "-"):
+            raise ValueError(ref)
+        exact += ref == hyp
+        errors += distance(ref.split(), hyp.split())
+        words += len(ref.split())
+        if positive:
+            correct += want == got
+            wrong += got not in (want, "-")
+            if want == "stop":
+                stops += 1
+                cancelled += got == "stop"
+            else:
+                required += 1
+                prefix += hyp.startswith("computer ")
+        else:
+            false += got not in ("-", "stop")
+        rejected += got == "-"
+        if args.verbose or got not in ("-", want):
+            print(voice, ref, "=>", hyp, f"[{got}]")
+    n = len(rows)
+    print(f"{args.split} n={n} exact={exact} WER={errors}/{words} ({errors/words:.1%}) rejected={rejected}")
+    if supported:
+        print(f"correct={correct}/{supported} wrong={wrong} prefix={prefix}/{required}")
+    if stops:
+        print(f"cancel={cancelled}/{stops}")
+    if n > supported:
+        print(f"false activation={false}/{n-supported}")
+    for i, name in [(1, "decode"), (2, "flush")]:
+        ms = sorted(float(row[i])/1000 for row in rows)
+        print(name, "p50/p95 ms", *(round(ms[math.ceil(n*q)-1], 1) for q in (.5, .95)))
+        if i == 1:
+            print(f"RTF={sum(ms)/1000/seconds:.3f} CPU incl load={cpu_s:.2f}s")
+    if wrong or false:
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

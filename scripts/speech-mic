@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Time the existing isolated smoke test without changing its assertions."""
+import array
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import time
+import wave
+
+root = Path(__file__).resolve().parents[1]
+smoke = runpy.run_path(str(root/"scripts/smoke"))
+wait = smoke["wait_for"]
+times = []
+
+
+def ticks(pid):
+    # Include the recorder, exclude the audio server and harness.
+    stat = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    return int(stat[11]) + int(stat[12])
+
+
+class Playback:
+    """Delegate to subprocess, marking the launch time of synthetic playback."""
+    def __getattr__(self, name):
+        return getattr(subprocess, name)
+
+    def check_output(self, args, **kwargs):
+        if args[0] == "paplay":
+            with wave.open(str(args[-1])) as wav:
+                assert wav.getnchannels() == 1 and wav.getsampwidth() == 2
+                samples = array.array("h", wav.readframes(wav.getnframes()))
+                last = max(i for i, x in enumerate(samples) if abs(x) > 200)
+                self.nominal_end = time.monotonic() + (last + 1) / wav.getframerate()
+        return subprocess.check_output(args, **kwargs)
+
+
+playback = Playback()
+
+
+def children(pid):
+    return subprocess.check_output(["ps", "--ppid", str(pid), "-o", "pid="], text=True).split()
+
+
+def rss(pid):
+    fields = Path(f"/proc/{pid}/status").read_text().splitlines()
+    return int(next(line for line in fields if line.startswith("VmRSS:")).split()[1])
+
+
+def server_pid():
+    # Private server is a sibling of km in the isolated smoke harness.
+    server, = subprocess.check_output(
+        ["pgrep", "-P", str(os.getpid()), "-x", "pulseaudio"], text=True).split()
+    return server
+
+
+def observe(child, expected, timeout=35):
+    if expected in ("Muted.", "Stopped listening."):
+        wait(child, "Heard:", timeout)
+        print(f"Nominal speech end to transcript {(time.monotonic()-playback.nominal_end)*1000:.0f} ms")
+    wait(child, expected, timeout)
+    now = time.monotonic()
+    if not times:
+        pids = [child.pid, *children(child.pid)]
+        server = server_pid()
+        server_start = ticks(server)
+        start = sum(map(ticks, pids))
+        time.sleep(5)
+        elapsed = time.monotonic() - now
+        used = (sum(map(ticks, pids))-start) / os.sysconf("SC_CLK_TCK")
+        print(f"Idle km + recorder {used/elapsed:.2%} of one core")
+        total = used + (ticks(server)-server_start) / os.sysconf("SC_CLK_TCK")
+        print(f"Idle including private server {total/elapsed:.2%}")
+        print(f"Idle RSS KiB km + recorder {sum(map(rss,pids))}, including server {sum(map(rss,[*pids,server]))}")
+    elif expected == "Listening":
+        print(f"Turnaround {(now-times[-1])*1000:.0f} ms")
+        active = sum(map(rss, [child.pid, *children(child.pid)]))
+        print(f"Second prompt RSS KiB km + recorder {active}, including server {active + rss(server_pid())}")
+    times.append(now)
+
+
+smoke["test"].__globals__.update(wait_for=observe, sp=playback)
+smoke["main"]()
