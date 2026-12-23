@@ -1,5 +1,6 @@
 pub mod app_registry;
 pub mod apps;
+pub mod browser;
 mod bus;
 pub mod calculator;
 pub mod system;

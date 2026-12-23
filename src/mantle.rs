@@ -325,6 +325,12 @@ pub fn speak(reply: &str) -> Result<()> {
 /// at dispatch because a desktop may change after the check.
 fn preflight(action: Action) -> Result<()> {
     match action {
+        Action::Browser(op) => {
+            if let Some(a) = op.external_app() {
+                return preflight(Action::Open(a));
+            }
+            crate::desktop::browser::preflight()?;
+        }
         Action::Apps => {}
         Action::Window(_, a) => crate::desktop::windows::preflight(a)?,
         Action::Open(a) | Action::NewWindow(a) => {
@@ -419,6 +425,15 @@ fn execute(permit: Permit) -> Result<String> {
         Action::Date => Ok(chrono::Local::now()
             .format("Today is %A, %B %-d.")
             .to_string()),
+        Action::Browser(op) => {
+            if let crate::desktop::browser::Op::Visit(a, url) = op {
+                if a != App::Firefox {
+                    launch(a, &["--new-tab", url.get()])?;
+                    return Ok("Website launch requested. Tab not verified.".into());
+                }
+            }
+            crate::desktop::browser::execute(op)
+        }
         Action::Window(..) => unreachable!(),
         Action::Apps => Ok(crate::desktop::apps::available()),
         Action::Open(app) => launch(app, app.args()),

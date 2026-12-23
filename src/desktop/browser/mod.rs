@@ -1,0 +1,146 @@
+//! Local Firefox bridge. Only typed, bounded messages leave KERN.
+mod host;
+mod sites;
+
+use super::app_registry::App;
+use anyhow::{ensure, Result};
+use serde_json::{json, Value};
+
+pub use host::native;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Text([u8; 120]);
+
+impl Text {
+    fn new(s: &str) -> Result<Self> {
+        ensure!(
+            !s.is_empty() && s.len() <= 120 && s.is_ascii(),
+            "expected 1 to 120 ASCII characters"
+        );
+        let mut bytes = [0; 120];
+        bytes[..s.len()].copy_from_slice(s.as_bytes());
+        Ok(Self(bytes))
+    }
+    pub fn terms(s: &str) -> Result<Self> {
+        ensure!(
+            s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b" -'".contains(&b))
+                && s.bytes().any(|b| b.is_ascii_alphanumeric()),
+            "use plain words only"
+        );
+        Self::new(s)
+    }
+    pub fn get(&self) -> &str {
+        std::str::from_utf8(&self.0).unwrap().trim_end_matches('\0')
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Op {
+    Visit(App, Text),
+    Search(Text),
+    Find(Text),
+    NewTab,
+    Next,
+    Previous,
+    Tab(u8),
+    Back,
+    Forward,
+    Reload,
+    Scroll(i8),
+    Top,
+    Bottom,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    Close,
+}
+
+pub fn site(name: &str, browser: App) -> Result<Option<Op>> {
+    Ok(sites::lookup(name)?.map(|url| Op::Visit(browser, url)))
+}
+
+impl Op {
+    pub fn label(self) -> &'static str {
+        use Op::*;
+        match self {
+            Visit(..) => "open approved website",
+            Search(_) => "confirm web search",
+            Find(_) => "find on page",
+            NewTab => "open a new tab",
+            Next => "next tab",
+            Previous => "previous tab",
+            Tab(_) => "switch tab",
+            Back => "go back",
+            Forward => "go forward",
+            Reload => "reload",
+            Scroll(n) if n < 0 => "scroll up",
+            Scroll(_) => "scroll down",
+            Top => "go to top",
+            Bottom => "go to bottom",
+            ZoomIn => "zoom in",
+            ZoomOut => "zoom out",
+            ZoomReset => "reset zoom",
+            Close => "confirm closing current tab",
+        }
+    }
+
+    pub fn describe(self) -> String {
+        match self {
+            Self::Visit(a, url) => format!("{} · {}", a.label(), url.get()),
+            Self::Tab(n) => format!("switch to tab {n}"),
+            Self::Scroll(n) if n.abs() > 1 => format!("{} · {} pages", self.label(), n.abs() - 1),
+            _ => self.label().into(),
+        }
+    }
+
+    pub fn external_app(self) -> Option<App> {
+        match self {
+            Self::Visit(app, _) if app != App::Firefox => Some(app),
+            _ => None,
+        }
+    }
+    pub fn confirmation(self) -> bool {
+        matches!(self, Self::Search(_) | Self::Close)
+    }
+
+    fn message(self) -> Value {
+        use Op::*;
+        let (op, arg) = match self {
+            Visit(_, url) => ("visit", json!(url.get())),
+            Search(query) => ("search", json!(query.get())),
+            Find(terms) => ("find", json!(terms.get())),
+            Tab(n) => ("tab", json!(n)),
+            Scroll(n) => ("scroll", json!(n)),
+            _ => (
+                match self {
+                    NewTab => "new",
+                    Next => "next",
+                    Previous => "previous",
+                    Back => "back",
+                    Forward => "forward",
+                    Reload => "reload",
+                    Top => "top",
+                    Bottom => "bottom",
+                    ZoomIn => "zoomIn",
+                    ZoomOut => "zoomOut",
+                    ZoomReset => "zoomReset",
+                    Close => "close",
+                    _ => unreachable!(),
+                },
+                Value::Null,
+            ),
+        };
+        json!({"op":op,"arg":arg})
+    }
+}
+
+pub fn preflight() -> Result<()> {
+    host::connect().map(drop)
+}
+
+pub fn execute(op: Op) -> Result<String> {
+    ensure!(op.external_app().is_none(), "expected Firefox");
+    host::request(op.message(), op.confirmation())?;
+    Ok(format!("Firefox verified · {}", op.label()))
+}

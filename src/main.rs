@@ -37,7 +37,8 @@ const HELP: &str = "Kernmantle · offline English voice control for Linux
   km status KEY                            battery memory disk cpu uptime volume network
   km wav FILE [--show-text]                Preview one mono PCM16 16 kHz WAV
   km listen [--once] [--show-text]         Preview microphone commands
-  km listen --apply [--apps] [--speak]     Enable live actions (also accepts --once)
+  km listen --apply [--apps] [--web [--search]] [--speak]     Enable live actions (also accepts --once)
+  km browser --apply --web OP              Firefox new/next/previous/back/forward/reload/zoom-in/zoom-out/zoom-reset
   km commands                              List supported phrases
 
 Live actions require the spoken prefix “computer”. Stop with “stop listening”
@@ -54,6 +55,9 @@ Use one or two different types of action, or “open Firefox and calculator”.
             open Chromium · open Dolphin · open Thunar · open MATE calculator
             open calendar · open settings · open VLC · see km apps for installed targets
   Status    battery · memory · disk · cpu · uptime · volume · network
+  Apps      list available applications · focus mousepad · open calculator and maximize it
+  Firefox   visit GitHub · previous tab · switch to the second tab · scroll down two pages
+            --web permits Firefox control. --search also requires toolbar confirmation.
   Stop      stop listening · cancel · stop (no prefix required)
 
 Apps require --apps. Wait for the next Listening prompt before speaking again.";
@@ -143,6 +147,17 @@ fn respond(text: &str, mode: Mode, speak: bool, show: bool, gui: bool) -> Result
                         .join(" → "),
                 );
             }
+            if permits
+                .iter()
+                .any(|p| matches!(p.action(),Action::Browser(op) if op.confirmation()))
+            {
+                let prompt = "Click the Kernmantle button in Firefox to review and confirm.";
+                if gui {
+                    ui::event("Executing", prompt);
+                } else {
+                    eprintln!("{prompt}");
+                }
+            }
             let result = mantle::plan(permits);
             let replies = result.completed;
             for reply in &replies {
@@ -204,12 +219,26 @@ fn listen(args: &[String]) -> Result<()> {
         ensure!(
             matches!(
                 a.as_str(),
-                "--apply" | "--apps" | "--once" | "--speak" | "--show-text" | "--ui"
+                "--apply"
+                    | "--apps"
+                    | "--once"
+                    | "--speak"
+                    | "--show-text"
+                    | "--ui"
+                    | "--web"
+                    | "--search"
             ),
             "unknown listen flag; see km help"
         );
     }
-    let mode = if has("--apply") {
+    ensure!(!has("--search") || has("--web"), "--search requires --web");
+    ensure!(!has("--web") || has("--apply"), "--web requires --apply");
+    let mode = if has("--web") {
+        Mode::Web {
+            apps: has("--apps"),
+            search: has("--search"),
+        }
+    } else if has("--apply") {
         Mode::Live {
             apps: has("--apps"),
         }
@@ -243,6 +272,7 @@ fn listen(args: &[String]) -> Result<()> {
     eprintln!(
         "{} · Ctrl+C to stop",
         match mode {
+            Mode::Web { .. } => "LIVE · browser and desktop actions",
             Mode::Live { apps: true } => "LIVE · sound, media and app launches",
             Mode::Live { apps: false } => "LIVE · sound and media",
             Mode::Preview => "PREVIEW · no desktop actions",
@@ -292,6 +322,18 @@ fn main() -> Result<()> {
             respond(&rest[0], Mode::Preview, false, false, false)?;
         }
         "commands" if rest.is_empty() => println!("{COMMANDS}"),
+        path if path.ends_with("/org.kernmantle.browser.json") && rest.len() == 1 => {
+            desktop::browser::native(path, &rest[0])?
+        }
+        "browser" => {
+            let p = kern::browser_cli(rest)?;
+            ctrlc::set_handler(|| STOP.store(true, Ordering::SeqCst))?;
+            let outcome = mantle::plan(vec![p]);
+            if let Some(e) = outcome.failure {
+                return Err(e);
+            }
+            println!("{}", outcome.completed.join(" "));
+        }
         "window" => {
             let permit = kern::window(rest)?;
             ctrlc::set_handler(|| STOP.store(true, Ordering::SeqCst))?;

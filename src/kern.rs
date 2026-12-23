@@ -1,5 +1,6 @@
 //! KERN. Only this module can mint a single-use desktop permit.
-//! No action contains free text, an executable path, a URL or arbitrary arguments.
+//! Website and query fields have bounded validated types. No dictated executable.
+use crate::desktop::browser::Op;
 use crate::desktop::system::Query;
 use anyhow::{bail, ensure, Result};
 
@@ -24,6 +25,7 @@ pub enum Media {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    Browser(Op),
     Open(App),
     NewWindow(App),
     Window(WindowOp, App),
@@ -43,11 +45,13 @@ impl Action {
                 self.label(),
                 app.label().trim_start_matches("open ")
             ),
+            Self::Browser(op) => op.describe(),
             _ => self.label().into(),
         }
     }
     pub fn label(self) -> &'static str {
         match self {
+            Self::Browser(op) => op.label(),
             Self::Open(a) => a.label(),
             Self::NewWindow(_) => "open a new window",
             Self::Window(op, _) => match op {
@@ -102,6 +106,7 @@ pub(crate) fn parse_clause(text: &str) -> Result<Action> {
 pub enum Mode {
     Preview,
     Live { apps: bool },
+    Web { apps: bool, search: bool },
 }
 
 #[derive(Debug)]
@@ -141,13 +146,30 @@ pub fn decide(text: &str, mode: Mode) -> Result<Decision> {
     if matches!(body, "stop listening" | "cancel" | "stop") {
         return Ok(Decision::Stop);
     }
-    if matches!(mode, Mode::Live { .. }) {
+    if !matches!(mode, Mode::Preview) {
         ensure!(prefixed.is_some(), "say 'computer' before the command");
     }
     let actions = intent::plan(body)?;
     match mode {
         Mode::Preview => Ok(Decision::Preview(actions)),
-        Mode::Live { apps } => {
+        Mode::Live { apps } | Mode::Web { apps, .. } => {
+            for action in &actions {
+                if let Action::Browser(op) = action {
+                    ensure!(
+                        matches!(mode, Mode::Web { .. }),
+                        "browser control disabled; opt in with --web"
+                    );
+                    ensure!(
+                        apps || op.external_app().is_none(),
+                        "app launches disabled; opt in with --apps"
+                    );
+                    ensure!(
+                        !matches!(op, Op::Search(_))
+                            || matches!(mode, Mode::Web { search: true, .. }),
+                        "web search disabled; opt in with --search and confirm in Firefox"
+                    );
+                }
+            }
             ensure!(
                 apps || !actions.iter().any(|a| matches!(
                     a,
@@ -158,6 +180,29 @@ pub fn decide(text: &str, mode: Mode) -> Result<Decision> {
             Ok(Decision::Execute(actions.into_iter().map(Permit).collect()))
         }
     }
+}
+
+// Typed terminal controls. No arbitrary transcript or query execution.
+pub fn browser_cli(args: &[String]) -> Result<Permit> {
+    ensure!(
+        args.len() == 3 && args[0] == "--apply" && args[1] == "--web",
+        "expected browser --apply --web OP"
+    );
+    let op = match args[2].as_str() {
+        "new" => Op::NewTab,
+        "next" => Op::Next,
+        "previous" => Op::Previous,
+        "back" => Op::Back,
+        "forward" => Op::Forward,
+        "reload" => Op::Reload,
+        "zoom-in" => Op::ZoomIn,
+        "zoom-out" => Op::ZoomOut,
+        "zoom-reset" => Op::ZoomReset,
+        "down" => Op::Scroll(1),
+        "up" => Op::Scroll(-1),
+        _ => bail!("unsupported browser operation"),
+    };
+    Ok(Permit(Action::Browser(op)))
 }
 
 // Semantic actions are never issued from a transcript. Each click is a

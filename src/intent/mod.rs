@@ -1,4 +1,5 @@
 //! Parse complete clauses. Authorization remains in KERN.
+mod browser;
 use crate::kern::{self, Action, App, WindowOp};
 use anyhow::{bail, ensure, Context, Result};
 
@@ -8,6 +9,7 @@ pub fn normalize(raw: &str) -> Result<String> {
         "expected a short English command"
     );
     let text = raw.replace('’', "'").to_ascii_lowercase();
+    let text = text.replace("crates.io", "crates io");
     let text = text.trim_matches(' ');
     let text = text.strip_suffix(['?', '!', '.']).unwrap_or(text);
     ensure!(
@@ -77,6 +79,10 @@ fn article(s: &str) -> &str {
 }
 fn clause(text: &str, previous: Option<Action>) -> Result<Action> {
     let s = polite(text);
+    if let Some(op) = browser::parse(s)? {
+        return Ok(Action::Browser(op));
+    }
+
     if matches!(
         s,
         "list applications"
@@ -167,6 +173,23 @@ pub fn plan(body: &str) -> Result<Vec<Action>> {
         std::mem::discriminant(&a) != std::mem::discriminant(&b),
         "give one command of each kind at a time"
     );
+    ensure!(
+        !matches!(a, Action::Browser(_)),
+        "use browser commands separately"
+    );
+    if let Action::Browser(op) = b {
+        ensure!(
+            matches!(
+                a,
+                Action::Open(App::Firefox) | Action::Window(WindowOp::Focus, App::Firefox)
+            ) && matches!(
+                op,
+                crate::desktop::browser::Op::Visit(App::Firefox, _)
+                    | crate::desktop::browser::Op::NewTab
+            ),
+            "use a single browser request or open Firefox first"
+        );
+    }
     if let Action::Window(_, target) = b {
         ensure!(
             matches!(a,Action::Open(app) if app==target),
