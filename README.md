@@ -80,6 +80,8 @@ again after restart. Use draft preview on Wayland.
 
 ## Get involved
 
+[@suhas-init](https://github.com/suhas-init) is the creator and primary maintainer of Kernmantle.
+
 Start with the [contributor guide](CONTRIBUTING.md), [test matrix](docs/INTEGRATION.md)
 and [security policy](SECURITY.md). Help with real microphones, English
 accents, accessible GTK workflows and Debian desktop compatibility is especially

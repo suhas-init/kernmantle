@@ -31,6 +31,13 @@ For desktop, microphone, packaging or browser changes, also run the
 [relevant isolated checks](docs/INTEGRATION.md). Avoid running all ignored
 tests together. Some require a disposable display, editor or audio server.
 
+## Maintainer and review
+
+The primary maintainer, [@suhas-init](https://github.com/suhas-init), makes
+the final decisions on merges and releases. Open pull requests against
+`main` and mark them ready for review when you'd like feedback. Reviews
+from other contributors are welcome.
+
 ## Review checklist
 
 - Preserve offline startup after setup, preview defaults and explicit grants.
