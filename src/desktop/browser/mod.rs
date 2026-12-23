@@ -91,6 +91,9 @@ impl Op {
 
     pub fn describe(self) -> String {
         match self {
+            Self::Page(Page::Follow(t) | Page::Locate(t) | Page::Section(t)) => {
+                format!("{} · {}", self.label(), t.get())
+            }
             Self::Page(Page::Select(n)) => format!("open number {n}"),
             Self::Visit(a, url) => format!("{} · {}", a.label(), url.get()),
             Self::Tab(n) => format!("switch to tab {n}"),

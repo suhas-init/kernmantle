@@ -57,13 +57,62 @@ fn selection(s: &str) -> Result<u8> {
     Ok(n)
 }
 
+fn named(s: &str) -> Result<Option<Page>> {
+    if let Some(name) = s.strip_prefix("follow ") {
+        let name = strip_the(name);
+        return Ok(Some(Page::Follow(Text::terms(
+            name.strip_suffix(" link").unwrap_or(name),
+        )?)));
+    }
+    if let Some(name) = s
+        .strip_prefix("open ")
+        .and_then(|v| v.strip_suffix(" link"))
+    {
+        return Ok(Some(Page::Follow(Text::terms(strip_the(name))?)));
+    }
+    if let Some(name) = s
+        .strip_prefix("go to ")
+        .and_then(|v| v.strip_suffix(" section"))
+    {
+        return Ok(Some(Page::Section(Text::terms(strip_the(name))?)));
+    }
+    if let Some(name) = s.strip_prefix("scroll to ") {
+        return Ok(Some(Page::Locate(Text::terms(strip_the(name))?)));
+    }
+    // Reserve bare open, application names and website aliases for existing intents.
+    if let Some(name) = s.strip_prefix("open the ") {
+        if App::from_name(name).is_none()
+            && !name.starts_with("new ")
+            && !name.starts_with("site ")
+            && !name.contains(" in ")
+            && site(name, App::Firefox)?.is_none()
+        {
+            return Ok(Some(Page::Follow(Text::terms(name)?)));
+        }
+    }
+    Ok(None)
+}
+
+fn strip_the(name: &str) -> &str {
+    name.strip_prefix("the ").unwrap_or(name)
+}
+
 fn page(s: &str) -> Result<Option<Page>> {
     Ok(Some(match s {
+        "next heading" | "go to the next heading" => Page::NextHeading,
+        "previous heading" | "go to the previous heading" => Page::PreviousHeading,
+        "return to previous reading position" | "return to the previous reading position" => {
+            Page::ReturnPosition
+        }
+        "read the selected text" | "read selected text" => Page::Selection,
+        "read this paragraph" => Page::Paragraph,
+        "read the page title" | "read page title" => Page::Title,
+        "read the headings" | "read headings" => Page::Headings,
         "what can i click" | "show controls" => Page::Controls,
         "show links" | "show available links" => Page::Links,
         "show headings" | "show page headings" => Page::Headings,
         "show navigation options" => Page::Navigation,
-        "what page am i on" | "show page title" => Page::Identity,
+        "what page am i on" | "show page title" | "what domain am i on" => Page::Identity,
         "show numbers" | "refresh numbers" | "show clickable elements" => Page::Numbers,
         "hide numbers" | "remove numbers" => Page::Hide,
         _ => {
@@ -134,6 +183,9 @@ fn variable(s: &str) -> Result<Option<Op>> {
             .or_else(|| q.strip_suffix(" on the page"))
             .unwrap_or(q);
         return Ok(Some(Find(Text::terms(q)?)));
+    }
+    if let Some(p) = named(s)? {
+        return Ok(Some(Op::Page(p)));
     }
     for (dir, sign) in [("down", 1), ("up", -1)] {
         if s == format!("page {dir}") {

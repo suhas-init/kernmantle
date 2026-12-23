@@ -15,7 +15,7 @@
   const link = "a[href],[role=link]";
   const control = "button,[role=button],summary,[role=tab],[role=switch],[role=checkbox]";
   const selector = [heading,section,navigation,link,control].join(",");
-  const sensitive = /password|passcode|one.time|authenticat|verification code|security code|secret|token|api.key|private key|credit card|recovery|account|sign.in|log.in|\d{4,}|@|[a-z0-9_-]{25,}/i;
+  const sensitive = /password|passcode|passphrase|credentials?|pin code|security key|one.time|otp|two.factor|authenticat|verification code|security code|secret|token|api.key|private key|credit card|recovery|account|sign.in|log.in|\d{4,}|@|[a-z0-9_-]{25,}/i;
   const clean = s => (s || "").replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g," ")
     .replace(/\s+/g," ").trim();
   function safe(s, limit = 64) {
@@ -64,7 +64,8 @@
     if (!visible(el,viewport)) return null;
     const kind = role(el);
     const label = el.getAttribute("aria-label");
-    const ref = document.getElementById(el.getAttribute("aria-labelledby") || "");
+    const id = el.getAttribute("aria-labelledby");
+    const ref = id && document.getElementById(id);
     const landmark = kind === "section" || kind === "navigation";
     const title = landmark ? el.querySelector(heading) : el;
     const words = title && visible(title,viewport) ? text(title) : "";
@@ -84,14 +85,14 @@
     return target;
   }
 
-  function scan() {
+  function scan(rendered = false) {
     const out = [];
     const walker = document.createTreeWalker(document.body,NodeFilter.SHOW_ELEMENT);
     let visited = 0;
     for (let el; (el=walker.nextNode());) {
       if (++visited > 6000 || out.length >= 200) throw new Error("limit");
-      if (!el.matches(selector)) continue;
-      const entry = item(el);
+      if (!el.matches(rendered ? [heading,section,navigation,link].join(",") : selector)) continue;
+      const entry = item(el,!rendered);
       if (entry) out.push(entry);
     }
     return out;
@@ -108,7 +109,7 @@
     old.host.remove();
   }
 
-  function show(entries) {
+  function show(entries,follow = true) {
     hide();
     const host = document.createElement("div");
     const root = host.attachShadow({mode:"closed"});
@@ -149,12 +150,15 @@
       window.addEventListener(event,hide,{capture:true,signal:events.signal});
     }
     window.addEventListener("keydown", e => { if (e.key === "Escape") hide(); },{signal:events.signal,capture:true});
-    overlay = {host,refs,observer,events,timer:setTimeout(hide,30000),expires:performance.now()+30000};
-    return "Showing "+refs.length+" numbers for 30 seconds. Only local section links can open.";
+    overlay = {host,refs,follow,observer,events,timer:setTimeout(hide,30000),expires:performance.now()+30000};
+    return "Showing "+refs.length+" numbers for 30 seconds. "+
+      (follow ? "Only local section links can open." : "Choose a number to scroll.");
   }
 
   function jump(target) {
     hide();
+    if (!visible(target,false)) throw new Error("stale");
+    position = {y:scrollY,until:performance.now()+60000};
     target.scrollIntoView({behavior:"instant",block:"start"});
     return visible(target) ? "Section in view." : "Could not verify section position.";
   }
@@ -170,11 +174,109 @@
       hide();
       throw new Error("stale");
     }
+    if (!overlay.follow) return jump(old.el);
     if (!old.target) return old.kind+" “"+old.name+"” requires manual interaction.";
     return jump(old.target);
   }
 
+  // Name matching is word bounded. Every matching element participates in
+  // ambiguity checks, even if another candidate has an exact label.
+  function normalized(s) {
+    return clean(s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu," "));
+  }
+
+  function named(op,arg) {
+    hide();
+    const needle = normalized(arg);
+    if (!needle) return "Please specify a name.";
+    const follow = op === "follow";
+    const matches = scan(!follow).filter(e => {
+      if (follow && e.kind !== "link") return false;
+      if (op === "section" && e.kind === "link") return false;
+      return [e.words,e.name].some(s => {
+        const label = normalized(s);
+        return label === needle || (needle.length >= 4 && (" "+label+" ").includes(" "+needle+" "));
+      });
+    });
+    if (!matches.length) return "No matching target.";
+    if (matches.length > 1) {
+      if (!matches.every(e => visible(e.el))) return "Multiple matches. Give a more specific name.";
+      return "Multiple matches. "+show(matches,follow);
+    }
+    const entry = matches[0];
+    const target = follow ? destination(entry.el) : entry.el;
+    if (!target) return entry.kind+" “"+entry.name+"” requires manual interaction.";
+    return jump(target);
+  }
+
+  let position;
+  function forget() { position = null; }
+  window.addEventListener("pagehide",forget);
+  window.addEventListener("hashchange",forget);
+  window.addEventListener("popstate",forget);
+
+  function navigate(op) {
+    hide();
+    if (op === "returnPosition") {
+      const old = position;
+      forget();
+      if (!old || performance.now() > old.until) return "No recent position on this page.";
+      window.scrollTo({top:old.y,behavior:"instant"});
+      return Math.abs(scrollY-old.y)<2 ? "Previous position restored." : "Page position changed.";
+    }
+    const next = op === "nextHeading";
+    const headings = scan(true).filter(e => e.kind === "heading");
+    const nearby = headings.map(e => ({el:e.el,y:e.el.getBoundingClientRect().top}))
+      .filter(p => next ? p.y > 2 : p.y < -2).sort((a,b) => next ? a.y-b.y : b.y-a.y);
+    if (!nearby.length) return "No further heading.";
+    if (nearby.length > 1 && nearby[0].y === nearby[1].y) return "Multiple headings at this position.";
+    return jump(nearby[0].el);
+  }
+
+  // Narrow reading scope: one fully visible plain paragraph, or a selection
+  // within one such paragraph. Never inspect editable content or field values.
+  function paragraph(el) {
+    if (!el?.matches("p") || el.childNodes.length !== 1 || el.firstChild.nodeType !== Node.TEXT_NODE ||
+        el.closest("form,dialog,[role=dialog],[role=form],[aria-live],pre,code") || !visible(el)) return "";
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const r = range.getBoundingClientRect();
+    if (r.top < 0 || r.left < 0 || r.bottom > innerHeight || r.right > innerWidth) return "";
+    for (const line of range.getClientRects()) {
+      if (line.width && !el.contains(document.elementFromPoint(line.left+line.width/2,line.top+line.height/2))) return "";
+    }
+    const words = text(el,220);
+    return /^[\p{L} .,!?'"’“”()—-]+$/u.test(words) ? words : "";
+  }
+
+  function read(op) {
+    if (op === "title") return safe(document.title,100) || "Title unavailable.";
+    if (op === "selection") {
+      const selection = window.getSelection();
+      if (selection?.rangeCount === 1 && !selection.isCollapsed) {
+        const range = selection.getRangeAt(0);
+        const node = range.startContainer;
+        if (node === range.endContainer && node.nodeType === Node.TEXT_NODE && paragraph(node.parentElement)) {
+          return safe(range.toString(),220) || "Selection unavailable.";
+        }
+      }
+      return "Select ordinary visible paragraph text.";
+    }
+    const list = document.getElementsByTagName("p");
+    if (list.length > 300) return "Select a short paragraph first.";
+    let current;
+    for (const p of list) {
+      if (!visible(p)) continue;
+      if (current) return "Multiple paragraphs. Select the text to read.";
+      current = p;
+    }
+    return paragraph(current) || "No eligible fully visible paragraph.";
+  }
+
   function inspect(op,arg) {
+    if (["title","paragraph","selection"].includes(op)) return read(op);
+    if (["nextHeading","previousHeading","returnPosition"].includes(op)) return navigate(op);
+    if (["follow","locate","section"].includes(op)) return named(op,arg);
     if (op === "hide") { hide(); return "Numbers hidden."; }
     if (op === "identity") return location.hostname.slice(0,100)+" · "+(safe(document.title,100) || "Title unavailable");
     if (op === "select") return select(arg);

@@ -143,7 +143,7 @@ pub fn decide(text: &str, mode: Mode) -> Result<Decision> {
     let normalized = intent::normalize(text)?;
     let prefixed = normalized.strip_prefix("computer ");
     let body = intent::polite(prefixed.unwrap_or(&normalized));
-    if matches!(body, "stop listening" | "cancel" | "stop") {
+    if matches!(body, "stop listening" | "stop reading" | "cancel" | "stop") {
         return Ok(Decision::Stop);
     }
     if !matches!(mode, Mode::Preview) {

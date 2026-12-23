@@ -39,6 +39,7 @@ const HELP: &str = "Kernmantle · offline English voice control for Linux
   km listen [--once] [--show-text]         Preview microphone commands
   km listen --apply [--apps] [--web [--search]] [--speak]     Enable live actions (also accepts --once)
   km browser --apply --web OP              Firefox new/next/previous/back/forward/reload/zoom-in/zoom-out/zoom-reset
+  km browser --apply --web numbers|hide|links|headings|select N    Requires toolbar grant
   km commands                              List supported phrases
 
 Live actions require the spoken prefix “computer”. Stop with “stop listening”

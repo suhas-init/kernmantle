@@ -1,4 +1,5 @@
 //! Fixed page capabilities. No selectors, scripts or destinations from speech.
+use super::Text;
 use anyhow::{ensure, Result};
 use serde_json::{json, Value};
 
@@ -12,6 +13,15 @@ pub enum Page {
     Numbers,
     Hide,
     Select(u8),
+    Follow(Text),
+    Locate(Text),
+    Section(Text),
+    NextHeading,
+    PreviousHeading,
+    ReturnPosition,
+    Paragraph,
+    Selection,
+    Title,
 }
 
 impl Page {
@@ -25,6 +35,15 @@ impl Page {
             Self::Numbers => "show numbers",
             Self::Hide => "hide numbers",
             Self::Select(_) => "open number",
+            Self::Follow(_) => "follow visible link",
+            Self::Locate(_) => "scroll to named element",
+            Self::Section(_) => "go to section",
+            Self::NextHeading => "next heading",
+            Self::PreviousHeading => "previous heading",
+            Self::ReturnPosition => "return to previous reading position",
+            Self::Paragraph => "read this paragraph",
+            Self::Selection => "read selected text",
+            Self::Title => "read page title",
         }
     }
 
@@ -37,6 +56,15 @@ impl Page {
             Self::Identity => "identity",
             Self::Numbers => "numbers",
             Self::Hide => "hide",
+            Self::Follow(t) => return json!({"op":"follow","arg":t.get()}),
+            Self::Locate(t) => return json!({"op":"locate","arg":t.get()}),
+            Self::Section(t) => return json!({"op":"section","arg":t.get()}),
+            Self::NextHeading => "nextHeading",
+            Self::PreviousHeading => "previousHeading",
+            Self::ReturnPosition => "returnPosition",
+            Self::Paragraph => "paragraph",
+            Self::Selection => "selection",
+            Self::Title => "title",
             Self::Select(n) => return json!({"op":"select","arg":n}),
         };
         json!({"op":op,"arg":null})
@@ -51,6 +79,15 @@ impl Page {
             ("identity", []) => Self::Identity,
             ("numbers", []) => Self::Numbers,
             ("hide", []) => Self::Hide,
+            ("follow", [s]) => Self::Follow(Text::terms(s)?),
+            ("locate", [s]) => Self::Locate(Text::terms(s)?),
+            ("section", [s]) => Self::Section(Text::terms(s)?),
+            ("next-heading", []) => Self::NextHeading,
+            ("previous-heading", []) => Self::PreviousHeading,
+            ("return-position", []) => Self::ReturnPosition,
+            ("paragraph", []) => Self::Paragraph,
+            ("selection", []) => Self::Selection,
+            ("title", []) => Self::Title,
             ("select", [n]) => {
                 let n = n.parse()?;
                 ensure!((1..=20).contains(&n), "expected number 1 to 20");
@@ -94,6 +131,23 @@ mod tests {
             ("open number 5", Page::Select(5)),
             ("refresh numbers", Page::Numbers),
             ("hide numbers", Page::Hide),
+            (
+                "open the documentation",
+                Page::Follow(Text::terms("documentation").unwrap()),
+            ),
+            (
+                "follow the installation link",
+                Page::Follow(Text::terms("installation").unwrap()),
+            ),
+            (
+                "go to the downloads section",
+                Page::Section(Text::terms("downloads").unwrap()),
+            ),
+            (
+                "scroll to system requirements",
+                Page::Locate(Text::terms("system requirements").unwrap()),
+            ),
+            ("read this paragraph", Page::Paragraph),
         ] {
             assert!(decide(phrase, web).is_err());
             let text = format!("Computer, {phrase}");

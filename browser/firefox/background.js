@@ -3,7 +3,8 @@
 let port, pending, epoch = 0;
 const { tabs, windows, browserAction: button } = browser;
 const fail = state => { throw new Error(state); };
-const pages = ["controls","links","headings","navigation","identity","numbers","hide","select"];
+const pages = ["controls","links","headings","navigation","identity","numbers","hide","select",
+  "follow","locate","section","nextHeading","previousHeading","returnPosition","paragraph","selection","title"];
 let numberedTab;
 function dismiss() {
   const id = numberedTab;
@@ -31,6 +32,10 @@ async function target() {
 
 function validate({op, arg}) {
   if (pages.includes(op)) {
+    if (["follow","locate","section"].includes(op)) {
+      if (typeof arg !== "string" || !/^[a-zA-Z0-9 '-]{1,120}$/.test(arg) || !/[a-zA-Z0-9]/.test(arg)) fail("invalid");
+      return;
+    }
     if (op === "select" ? !Number.isInteger(arg) || arg < 1 || arg > 20 : arg !== null) fail("invalid");
     return;
   }
@@ -71,7 +76,7 @@ async function perform(job) {
   const id = tab.id;
   if (pages.includes(op)) {
     if (!job.document) fail("grant");
-    if (op === "numbers") numberedTab = id;
+    if (["numbers","follow","locate","section"].includes(op)) numberedTab = id;
     const result = await tabs.sendMessage(id,{...job.cmd,document:job.document},{frameId:0});
     await confirmTarget(job);
     if (result?.error === "stale") fail("stale");
