@@ -2,6 +2,7 @@
 //! to the command planner, including after pause or verification failure.
 mod format;
 mod history;
+mod readback;
 use crate::{
     cancelled,
     desktop::text::Editor,
@@ -13,6 +14,7 @@ use crate::{
 };
 use anyhow::{bail, ensure, Context, Result};
 use history::{Edit, History};
+use readback::Scope;
 use std::{
     sync::atomic::Ordering,
     thread,
@@ -31,6 +33,10 @@ enum Turn<'a> {
     Pause,
     Resume,
     Start,
+    NewNote,
+    Continue,
+    FinishNote,
+    Read(Scope),
     There,
     Workflow(&'static str, Option<&'a str>),
     Edit(Edit<'a>),
@@ -46,7 +52,7 @@ fn parse(state: State, raw: &str) -> Turn<'_> {
     let body = prefixed.unwrap_or(text);
     if matches!(
         crate::intent::polite(body),
-        "stop listening" | "cancel" | "stop" | "cancel dictation"
+        "stop listening" | "cancel" | "stop" | "cancel dictation" | "stop reading"
     ) {
         return Turn::Stop;
     }
@@ -54,6 +60,17 @@ fn parse(state: State, raw: &str) -> Turn<'_> {
         return Turn::Ignore;
     }
     if prefixed.is_some() && state != State::Paused {
+        if let Some(scope) = Scope::parse(body) {
+            if !matches!(scope, Scope::SentenceThenFirefox) || state == State::Command {
+                return Turn::Read(scope);
+            }
+        }
+        match body {
+            "start a new note" | "start a note" => return Turn::NewNote,
+            "continue my note" => return Turn::Continue,
+            "finish note" | "finish my note" => return Turn::FinishNote,
+            _ => {}
+        }
         if let Some(edit) = history::parse(body) {
             return Turn::Edit(edit);
         }
@@ -71,7 +88,10 @@ fn parse(state: State, raw: &str) -> Turn<'_> {
                     | "open my text editor"
                     | "open notepad"
                     | "open the text editor" => Some("computer open mousepad"),
-                    "focus mousepad" | "focus mouse pad" => Some("computer focus mousepad"),
+                    "focus mousepad"
+                    | "focus mouse pad"
+                    | "switch to mousepad"
+                    | "switch to mouse pad" => Some("computer focus mousepad"),
                     _ => None,
                 };
                 if let Some(command) = command {
@@ -82,6 +102,8 @@ fn parse(state: State, raw: &str) -> Turn<'_> {
                             | "start dictating"
                             | "start typing"
                             | "write the following"
+                            | "start a new note"
+                            | "continue dictation"
                     ) {
                         return Turn::Workflow(command, None);
                     }
@@ -112,7 +134,7 @@ fn parse(state: State, raw: &str) -> Turn<'_> {
         match body {
             "stop dictation" | "finish dictation" | "stop typing" => return Turn::Stop,
             "pause dictation" => return Turn::Pause,
-            "resume dictation" => return Turn::Resume,
+            "resume dictation" | "continue my note" => return Turn::Resume,
             _ => {}
         }
     }
@@ -133,16 +155,25 @@ struct Session {
     plain: bool,
     show: bool,
     gui: bool,
+    speak: bool,
+    commands: bool,
+    repeat: Option<Scope>,
     mode: Mode,
     recent: crate::context::Recent,
     last: Instant,
 }
 impl Session {
+    fn clear_draft(&mut self) {
+        self.editor = None;
+        self.history = History::default();
+        self.repeat = None;
+    }
     fn bind(&mut self) -> Result<()> {
         if let Some(grant) = &self.grant {
             self.editor = Some(Editor::bind(grant)?);
         }
         self.history = History::default();
+        self.repeat = None;
         self.last = Instant::now();
         Ok(())
     }
@@ -171,6 +202,7 @@ impl Session {
             eprintln!("Preview · local buffer only");
         }
         self.history.record(draft, op);
+        self.repeat = None;
         match op {
             Some(Edit::Correct) => eprintln!("Correction · dictate a replacement segment"),
             Some(Edit::Select(_)) => eprintln!("Voice selection · session text only"),
@@ -241,8 +273,7 @@ impl Session {
         );
         ensure!(!cancelled(), "cancelled");
         if self.state == State::Command && self.last.elapsed() > Duration::from_secs(45) {
-            self.editor = None;
-            self.history = History::default();
+            self.clear_draft();
         }
         match parse(self.state, text) {
             Turn::Stop => {
@@ -250,6 +281,40 @@ impl Session {
                     crate::desktop::browser::dismiss();
                 }
                 self.state = State::Stopped
+            }
+            Turn::Read(scope) if self.speak => self.read(scope)?,
+            Turn::Read(_) => {
+                eprintln!("Reading disabled · use --speak for local note readback");
+                if self.gui {
+                    ui::event(
+                        "Dictating",
+                        "Reading disabled. Use km notes --speak for local readback.",
+                    );
+                }
+            }
+            Turn::FinishNote => {
+                self.state = if self.commands {
+                    State::Command
+                } else {
+                    State::Stopped
+                };
+                self.last = Instant::now();
+            }
+            Turn::NewNote => {
+                if self.state == State::Command {
+                    self.bind()?;
+                } else if !self.history.current.text.is_empty() {
+                    let draft = self.history.edit(Edit::Paragraph)?;
+                    self.commit(draft, Some(Edit::Paragraph))?;
+                }
+                self.state = State::Dictating;
+            }
+            Turn::Continue => {
+                ensure!(!self.history.current.text.is_empty(), "no recent note");
+                if self.state == State::Command {
+                    self.state = State::Paused;
+                    self.turn("computer resume dictation")?;
+                }
             }
             Turn::Pause => self.state = State::Paused,
             Turn::Resume => {
@@ -299,8 +364,7 @@ impl Session {
                 }
             }
             Turn::Command => {
-                self.editor = None;
-                self.history = History::default();
+                self.clear_draft();
                 if crate::respond_in(
                     text,
                     self.mode,
@@ -319,13 +383,15 @@ impl Session {
     }
 }
 
-pub fn run(args: &[String], direct: bool) -> Result<()> {
+pub fn run(args: &[String], direct: bool, local: bool) -> Result<()> {
     let has = |flag: &str| args.iter().any(|a| a == flag);
     let mut app = None;
     let mut flags = args.iter();
     while let Some(flag) = flags.next() {
         match flag.as_str() {
-            "--apply" | "--once" | "--show-text" | "--plain" => {}
+            "--once" | "--show-text" | "--plain" => {}
+            "--speak" if local || has("--apply") => {}
+            "--apply" if !local => {}
             "--ui" if direct => {}
             "--preview" if direct => {}
             "--app" if direct && app.is_none() => {
@@ -350,6 +416,13 @@ pub fn run(args: &[String], direct: bool) -> Result<()> {
         )?)
     };
     let gui = has("--ui");
+    ensure!(!local || !gui, "use km gui for preview");
+    if has("--speak") {
+        ensure!(
+            mantle::binary("espeak-ng").is_some(),
+            "install espeak-ng for note readback"
+        );
+    }
     ensure!(!gui || !has("--show-text"), "use the private preview");
     let _session = ui::claim()?;
     if gui {
@@ -370,7 +443,12 @@ pub fn run(args: &[String], direct: bool) -> Result<()> {
         plain: has("--plain"),
         show: has("--show-text"),
         gui,
-        mode: if has("--web") {
+        commands: !direct,
+        speak: has("--speak"),
+        repeat: None,
+        mode: if local {
+            Mode::Preview
+        } else if has("--web") {
             Mode::Web {
                 apps: has("--apps"),
                 search: false,
@@ -383,7 +461,9 @@ pub fn run(args: &[String], direct: bool) -> Result<()> {
         last: Instant::now(),
     };
     let deadline = Instant::now() + Duration::from_secs(if once { 30 } else { 300 });
-    if session.grant.is_some() {
+    if local {
+        eprintln!("Local note · no files · use --show-text to display buffer");
+    } else if session.grant.is_some() {
         eprintln!("LIVE · writing authorized for one focused Mousepad document · Ctrl+C to stop");
     } else {
         eprintln!("PREVIEW · local only · use --show-text to display buffer");
@@ -493,6 +573,10 @@ pub fn run(args: &[String], direct: bool) -> Result<()> {
             }
             break;
         };
+        if session.speak && matches!(parse(session.state, &text), Turn::Read(_)) {
+            // Tear down capture before synthesis and prime a fresh stream after it.
+            capture = None;
+        }
         session.turn(&text)?;
         if once {
             break;
@@ -519,6 +603,9 @@ pub(crate) fn isolated_workflow() -> Result<()> {
         plain: false,
         show: false,
         gui: false,
+        commands: false,
+        speak: false,
+        repeat: None,
         mode: Mode::Live { apps: false },
         last: Instant::now(),
         recent: Default::default(),
@@ -539,6 +626,12 @@ pub(crate) fn isolated_workflow() -> Result<()> {
         s.history.current.text == "apples and oranges",
         "literal conjunction lost"
     );
+    if mantle::binary("espeak-ng").is_some() {
+        s.speak = true;
+        s.turn("computer read what i just wrote")?;
+        s.turn("computer repeat that")?;
+        eprintln!("Verified session readback through local speech helper");
+    }
     s.turn("computer undo that")?;
     s.turn("computer focus mousepad")?;
     s.turn("computer maximize it")?;
@@ -568,10 +661,14 @@ mod tests {
             plain: false,
             show: false,
             gui: false,
+            commands: false,
+            speak: false,
+            repeat: None,
             mode: Mode::Preview,
             last: Instant::now(),
         };
         for (input, want) in [
+            ("computer start a new note", ""),
             ("hello", "Hello"),
             ("comma how are you question mark", "Hello, how are you?"),
             ("computer pause dictation", "Hello, how are you?"),

@@ -340,6 +340,24 @@ mod tests {
     }
 
     #[test]
+    fn prose_retains_mid_sentence_pauses() {
+        let mut gate = Gate {
+            prose: true,
+            ..Default::default()
+        };
+        gate.tick(&tone(0.2));
+        assert_eq!(gate.tick(&tone(0.2)), State::Start);
+        for _ in 0..17 {
+            assert_eq!(gate.tick(&[0.; FRAME]), State::Audio);
+        }
+        assert_eq!(gate.tick(&tone(0.1)), State::Audio);
+        for _ in 0..19 {
+            assert_eq!(gate.tick(&[0.001; FRAME]), State::Audio);
+        }
+        assert_eq!(gate.tick(&[0.001; FRAME]), State::End);
+    }
+
+    #[test]
     fn ignores_silence_and_keeps_short_pauses() {
         let mut gate = Gate::default();
         let quiet = [0.001; FRAME];

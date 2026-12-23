@@ -130,6 +130,7 @@ pub struct Permit(Action, Option<Binding>);
 #[derive(Debug, Clone, Copy)]
 pub enum Binding {
     Active(Id),
+    Existing(Id),
     Switch { from: Id, to: Id },
 }
 impl Permit {
@@ -145,6 +146,14 @@ impl Permit {
                 to: target.id,
             }),
         ))
+    }
+    pub fn pin_focus(mut self, app: App, id: Id) -> Result<Self> {
+        ensure!(
+            self.0 == Action::Window(WindowOp::Focus, app),
+            "focus permission required"
+        );
+        self.1 = Some(Binding::Existing(id));
+        Ok(self)
     }
     pub fn for_window(mut self, app: App, id: (u32, u32)) -> Result<Self> {
         ensure!(

@@ -77,6 +77,10 @@ async function check() {
   assert.equal(deliveries,1);
   const excerpt = () => channel.onMessage.fire({id:++id,prepare:{op:"selection",arg:null,transfer:"begin"}});
   browser.windows.get = async () => ({focused:true});
+  browser.tabs.sendMessage = async () => { throw new Error("stale request must not read"); };
+  await channel.onMessage.fire({id:++id,prepare:{op:"selection",arg:null,transfer:"verify",source:"old"}});
+  await commit();
+  assert.equal(replies.pop(),"changed");
   browser.tabs.sendMessage = async () => ({detail:"Selection unavailable."});
   await excerpt();
   await commit();

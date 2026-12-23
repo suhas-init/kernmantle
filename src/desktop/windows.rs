@@ -171,6 +171,7 @@ impl Display {
         let valid = || -> Result<bool> {
             Ok(match expected {
                 None => true,
+                Some(Binding::Existing(id)) => id == target,
                 Some(Binding::Active(id)) => id == target && self.state(id.0)?.0,
                 Some(Binding::Switch { from, to }) => {
                     to == target

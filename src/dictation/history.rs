@@ -40,7 +40,7 @@ pub fn parse(s: &str) -> Option<Edit<'_>> {
         _ => Replace(s.strip_prefix("replace ")?),
     })
 }
-fn last(text: &str, unit: &str) -> Result<Range<usize>> {
+pub(super) fn last(text: &str, unit: &str) -> Result<Range<usize>> {
     let trimmed = text.trim_end();
     let end = trimmed.len();
     let piece = match unit {
@@ -99,6 +99,12 @@ pub struct History {
 }
 
 impl History {
+    pub fn segment(&self) -> Option<&str> {
+        if !self.inserted {
+            return None;
+        }
+        self.current.text.strip_prefix(&self.undo.back()?.text)
+    }
     pub fn append(&mut self, words: &str, literal: bool) -> Result<Draft> {
         let mut draft = if self.correcting {
             self.undo.back().context("no previous segment")?

@@ -28,6 +28,11 @@ def find(pid, role, name=None):
 def exercise(exe, env, fixture):
     assert os.environ["KM_CROSS_TEST"] == "xvfb" and __debug__
     Atspi.init()
+    for scenario in ("cancel", "changed", "append"):
+        attempt(exe, env, fixture, scenario)
+
+
+def attempt(exe, env, fixture, scenario):
     text = "computer open terminal"
     assert fixture("""
        const p = document.querySelector("p");
@@ -57,6 +62,15 @@ def exercise(exe, env, fixture):
                     button = find(int(children[0]), Atspi.Role.PUSH_BUTTON, "Append to Mousepad")
                     if button:
                         assert find(int(children[0]), Atspi.Role.LABEL, text)
+                        if scenario == "cancel":
+                            child.terminate()
+                            child.communicate(timeout=5)
+                            assert child.returncode != 0 and not Atspi.Text.get_text(view, 0, -1)
+                            print("PASS cancellation during review", flush=True)
+                            time.sleep(0.6)
+                            return
+                        if scenario == "changed":
+                            fixture("window.getSelection().removeAllRanges()")
                         assert Atspi.Action.do_action(button, 0)
                         break
                 time.sleep(0.08)
@@ -67,12 +81,18 @@ def exercise(exe, env, fixture):
                 sp.run([exe,"window",op,"--app","mousepad","--apps","--apply"], env=env, check=True)
             window("focus")
             output, _ = child.communicate(timeout=10)
-            assert child.returncode == 0 and "Verified literal" in output and text not in output
-            assert Atspi.Text.get_text(view, 0, -1) == text
+            assert text not in output
+            if scenario == "changed":
+                assert child.returncode != 0 and not Atspi.Text.get_text(view, 0, -1)
+                print("PASS changed selection rejected", flush=True)
+            else:
+                assert child.returncode == 0 and "Verified literal" in output
+                assert Atspi.Text.get_text(view, 0, -1) == text
             window("minimize")
             time.sleep(0.5)
             assert fixture("return document.hasFocus()")
-            print("PASS Firefox selection, GTK confirmation, literal Mousepad readback and Firefox focus")
+            if scenario == "append":
+                print("PASS Firefox selection, GTK confirmation, literal Mousepad readback and Firefox focus")
         finally:
             if child.poll() is None:
                 child.kill()

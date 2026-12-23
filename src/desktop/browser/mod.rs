@@ -195,14 +195,21 @@ pub struct Extract {
     source: String,
     pub text: String,
 }
-pub fn extract(page: Page, verify: bool) -> Result<Extract> {
+pub fn extract(page: Page, previous: Option<&Extract>) -> Result<Extract> {
     use anyhow::Context;
     ensure!(
         matches!(page, Page::Title | Page::Paragraph | Page::Selection),
         "invalid transfer source"
     );
     let mut message = page.message();
-    message["transfer"] = json!(if verify { "verify" } else { "begin" });
+    message["transfer"] = json!(if previous.is_some() {
+        "verify"
+    } else {
+        "begin"
+    });
+    if let Some(old) = previous {
+        message["source"] = json!(old.source);
+    }
     let value = host::request(message, false)?;
     let source = value["source"]
         .as_str()

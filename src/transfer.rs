@@ -73,7 +73,7 @@ pub fn run(permit: Permit, grant: Option<&TextGrant>) -> Result<String> {
     };
     ensure!(!cancelled(), "cancelled");
     let target = grant.and_then(|g| Reservation::reserve(g).ok().map(|r| (g, r)));
-    let excerpt = browser::extract(page, false)
+    let excerpt = browser::extract(page, None)
         .context("focus Firefox and grant access to one eligible excerpt")?;
     let end = Instant::now() + Duration::from_secs(35);
     if !review(&excerpt.text, target.is_some(), end)? {
@@ -91,7 +91,7 @@ pub fn run(permit: Permit, grant: Option<&TextGrant>) -> Result<String> {
     }
     let mut editor = slot.bind(grant)?;
     ensure!(
-        browser::extract(page, true)? == excerpt,
+        browser::extract(page, Some(&excerpt))? == excerpt,
         "Firefox source changed"
     );
     ensure!(

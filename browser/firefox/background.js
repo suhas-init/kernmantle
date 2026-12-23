@@ -78,6 +78,13 @@ async function perform(job) {
   if (pages.includes(op)) {
     if (!job.document) fail("grant");
     if (["numbers","follow","locate","section"].includes(op)) numberedTab = id;
+    if (job.cmd.transfer) {
+      job.source = [tab.windowId, id, job.document, job.epoch, job.navigation].join(":");
+      if (job.cmd.transfer === "verify" && job.source !== job.cmd.source) fail("changed");
+      if (job.cmd.transfer === "begin" && !(await windows.get(tab.windowId)).focused) fail("changed");
+      await confirmTarget(job);
+      if (job.navigation !== navigation) fail("changed");
+    }
     const result = await tabs.sendMessage(id,{...job.cmd,document:job.document},{frameId:0});
     await confirmTarget(job);
     if (result?.error === "stale") fail("stale");
@@ -86,7 +93,7 @@ async function perform(job) {
       if (!result.eligible || !result.detail || job.navigation !== navigation) fail("changed");
       if (job.cmd.transfer === "begin" && !(await windows.get(tab.windowId)).focused) fail("changed");
       await confirmTarget(job);
-      job.source = [tab.windowId, id, job.document, job.epoch, job.navigation].join(":");
+      if (job.navigation !== navigation) fail("changed");
     }
     job.detail = result.detail;
     return;

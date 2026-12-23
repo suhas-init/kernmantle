@@ -40,7 +40,8 @@ const HELP: &str = "Kernmantle · offline English voice control for Linux
   km status KEY                            battery memory disk cpu uptime volume network
   km wav FILE [--show-text]                Preview one mono PCM16 16 kHz WAV
   km dictate [--preview | --apply --app mousepad] [--once] [--plain] [--show-text]
-  km listen --apply --write [--apps]       Allow voice dictation and editing in Mousepad
+  km notes [--speak] [--show-text]         Local, in-memory note
+  km listen --apply --write [--apps] [--web] [--speak]   Mousepad, optional Firefox transfer and readback
   km listen [--once] [--show-text]         Preview microphone commands
   km listen --apply [--apps] [--web [--search]] [--speak]     Enable live actions (also accepts --once)
   km transfer --apply --web [--write] COMMAND    Review a Firefox excerpt in GTK
@@ -65,6 +66,9 @@ Use one or two different types of action, or “open Firefox and calculator”.
   Apps      list available applications · focus mousepad · open calculator and maximize it
   Firefox   visit GitHub · previous tab · switch to the second tab · scroll down two pages
             --web permits Firefox control. --search also requires toolbar confirmation.
+  Desktop   show open applications · switch back · show available menus · list the buttons
+  Transfer  take this paragraph into my notes · copy the selected text to Mousepad
+  Notes     start a new note · read my last sentence · finish my note · continue my note
   Writing   start dictation · type hello world · pause/resume/stop dictation · undo that
   Page      show numbers · open number five · show available links · show page headings
   Stop      stop listening · cancel · stop (no prefix required)
@@ -415,8 +419,9 @@ fn main() -> Result<()> {
         "apps" if rest.is_empty() || rest == ["--json"] => desktop::apps::list(!rest.is_empty()),
         "status" if rest.len() == 1 => println!("{}", mantle::status(&rest[0])?),
         "demo" if rest.is_empty() => demo()?,
+        "notes" => dictation::run(rest, true, true)?,
         "dictate" if rest.iter().any(|a| a == "--ui") => {
-            if let Err(err) = dictation::run(rest, true) {
+            if let Err(err) = dictation::run(rest, true, false) {
                 if format!("{err:#}").contains("Mousepad") || format!("{err:#}").contains("editor")
                 {
                     ui::event("Error","Check Mousepad before retrying. Use one focused, editable tab with the caret at the end. Preview works without X11.");
@@ -426,9 +431,9 @@ fn main() -> Result<()> {
                 bail!("dictation session failed")
             }
         }
-        "dictate" => dictation::run(rest, true)?,
+        "dictate" => dictation::run(rest, true, false)?,
         "listen" if rest.iter().any(|a| a == "--write") => {
-            let result = dictation::run(rest, false);
+            let result = dictation::run(rest, false, false);
             if cancelled() && rest.iter().any(|a| a == "--web") {
                 desktop::browser::dismiss();
             }
