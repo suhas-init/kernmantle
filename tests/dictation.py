@@ -131,9 +131,20 @@ with helpers["pulse"](), sp.Popen(["xfwm4", "--compositor=off", "--sm-client-dis
             try:
                 time.sleep(2)
                 if len(sys.argv) == 3:
-                    helpers["run"](km, "window", "focus", "--app", "mousepad", "--apps", "--apply")
-                    sp.run([sys.argv[2], "isolated_text", "--ignored", "--nocapture"],
-                           env=dict(os.environ, KM_PRIVATE_TEST="xvfb"), check=True, timeout=30)
+                    files = None
+                    if Path("/usr/bin/thunar").is_file():
+                        files = sp.Popen(["/usr/bin/thunar", os.environ["HOME"]])
+                    try:
+                        if files:
+                            time.sleep(1)
+                        helpers["run"](km, "window", "focus", "--app", "mousepad", "--apps", "--apply")
+                        sp.run([sys.argv[2], "isolated_text", "--ignored", "--nocapture"],
+                               env=dict(os.environ, KM_PRIVATE_TEST="xvfb", KM_SWITCH_TEST=str(bool(files))),
+                               check=True, timeout=30)
+                    finally:
+                        if files:
+                            files.terminate()
+                            files.wait(timeout=4)
                 elif os.environ.get("KM_TEST_GTK"):
                     gtk_controls()
                 else:

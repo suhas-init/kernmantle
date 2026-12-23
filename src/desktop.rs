@@ -5,6 +5,7 @@ pub mod browser;
 mod bus;
 pub mod calculator;
 pub mod controls;
+pub mod navigation;
 pub mod system;
 pub mod text;
 pub mod windows;

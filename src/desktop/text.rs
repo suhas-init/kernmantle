@@ -275,6 +275,30 @@ mod tests {
         crate::dictation::isolated_workflow()?;
         // The other session appended and then undid only its own range.
         crate::mantle::edit(&mut editor, g.edit("", "")?)?;
+        if std::env::var("KM_SWITCH_TEST").as_deref() == Ok("True") {
+            let mut recent = crate::context::Recent::default();
+            for (text, app) in [
+                ("computer focus thunar", crate::kern::App::Thunar),
+                ("computer switch back", crate::kern::App::Mousepad),
+                (
+                    "computer switch to the next supported window",
+                    crate::kern::App::Thunar,
+                ),
+                ("computer return to my notes", crate::kern::App::Mousepad),
+            ] {
+                crate::respond_in(
+                    text,
+                    crate::kern::Mode::Live { apps: true },
+                    false,
+                    false,
+                    false,
+                    Some(&mut recent),
+                    None,
+                )?;
+                windows::focused(app)?;
+            }
+            assert!(editor.lost());
+        }
         Ok(())
     }
 }

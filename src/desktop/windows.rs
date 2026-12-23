@@ -3,7 +3,7 @@
 use super::{bus, State};
 use crate::{
     cancelled,
-    kern::{WindowOp, WindowPermit},
+    kern::{Binding, WindowOp, WindowPermit},
 };
 use anyhow::{ensure, Context, Result};
 use std::{
@@ -168,10 +168,28 @@ impl Display {
                 result => break result?,
             }
         };
-        ensure!(
-            expected.is_none_or(|id| id == target && self.state(id.0).is_ok_and(|s| s.0 && !s.1)),
-            "window context expired"
-        );
+        let valid = || -> Result<bool> {
+            Ok(match expected {
+                None => true,
+                Some(Binding::Active(id)) => id == target && self.state(id.0)?.0,
+                Some(Binding::Switch { from, to }) => {
+                    to == target
+                        && self.state(from.0)?.0
+                        && self
+                            .c
+                            .res_query_client_ids(&[ClientIdSpec {
+                                client: from.0,
+                                mask: ClientIdMask::LOCAL_CLIENT_PID,
+                            }])?
+                            .reply()?
+                            .ids
+                            .first()
+                            .and_then(|i| i.value.first())
+                            == Some(&from.1)
+                }
+            })
+        };
+        ensure!(valid()?, "window context expired");
         let w = target.0;
         let (active, hidden, h, v) = self.state(w)?;
         if op == List {
@@ -209,7 +227,7 @@ impl Display {
         };
         let event = ClientMessageEvent::new(32, w, self.atom(key)?, data);
         ensure!(
-            self.target(exe)? == target && !cancelled(),
+            self.target(exe)? == target && valid()? && !cancelled(),
             "cancelled or stale window"
         );
         self.c

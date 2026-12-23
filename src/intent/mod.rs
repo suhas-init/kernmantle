@@ -159,6 +159,25 @@ fn clause(text: &str, previous: Option<Action>) -> Result<Action> {
 }
 
 pub fn plan(body: &str) -> Result<Vec<Action>> {
+    use crate::desktop::navigation::Request;
+    match body {
+        "switch back" | "go back to the previous application" => {
+            return Ok(vec![Action::Navigate(Request::Back)])
+        }
+        "switch to the next supported window" | "switch to the next window" => {
+            return Ok(vec![Action::Navigate(Request::Next)])
+        }
+        "show open applications" | "show open apps" => {
+            return Ok(vec![Action::Navigate(Request::List)])
+        }
+        "return to firefox" | "return to fire fox" => {
+            return Ok(vec![Action::Window(WindowOp::Focus, App::Firefox)])
+        }
+        "return to my notes" | "return to mousepad" => {
+            return Ok(vec![Action::Window(WindowOp::Focus, App::Mousepad)])
+        }
+        _ => {}
+    }
     if let Some(view) = crate::desktop::controls::View::parse(body) {
         return Ok(vec![Action::Inspect(view)]);
     }
@@ -195,6 +214,7 @@ pub fn plan(body: &str) -> Result<Vec<Action>> {
                 op,
                 crate::desktop::browser::Op::Visit(App::Firefox, _)
                     | crate::desktop::browser::Op::NewTab
+                    | crate::desktop::browser::Op::Page(crate::desktop::browser::Page::Links)
             ),
             "use a single browser request or open Firefox first"
         );

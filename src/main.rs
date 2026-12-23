@@ -352,7 +352,7 @@ fn session(args: &[String]) -> Result<()> {
             speak,
             has("--show-text"),
             gui,
-            (!once && has("--apps")).then_some(&mut recent),
+            has("--apps").then_some(&mut recent),
             None,
         ) {
             Ok(true) => break,

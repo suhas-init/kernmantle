@@ -5,6 +5,7 @@ use crate::desktop::system::Query;
 use anyhow::{bail, ensure, Result};
 
 pub use crate::desktop::app_registry::App;
+use crate::desktop::navigation::{Id, Request};
 use crate::intent;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +29,7 @@ pub enum Action {
     Browser(Op),
     Transfer(crate::desktop::browser::Page),
     Inspect(crate::desktop::controls::View),
+    Navigate(Request),
     Open(App),
     NewWindow(App),
     Window(WindowOp, App),
@@ -53,6 +55,9 @@ impl Action {
     }
     pub fn label(self) -> &'static str {
         match self {
+            Self::Navigate(Request::List) => "show open applications",
+            Self::Navigate(Request::Back) => "switch back",
+            Self::Navigate(Request::Next) => "switch to next supported window",
             Self::Inspect(_) => "inspect the focused GTK application",
             Self::Transfer(_) => "review a Firefox excerpt for Mousepad",
             Self::Browser(op) => op.label(),
@@ -121,14 +126,32 @@ pub enum Decision {
 }
 
 #[derive(Debug)]
-pub struct Permit(Action, Option<(u32, u32)>);
+pub struct Permit(Action, Option<Binding>);
+#[derive(Debug, Clone, Copy)]
+pub enum Binding {
+    Active(Id),
+    Switch { from: Id, to: Id },
+}
 impl Permit {
+    pub fn switch(self, target: crate::desktop::navigation::Entry, from: Id) -> Result<Self> {
+        ensure!(
+            matches!(self.0, Action::Navigate(Request::Next | Request::Back)),
+            "switch permission required"
+        );
+        Ok(Self(
+            Action::Window(WindowOp::Focus, target.app),
+            Some(Binding::Switch {
+                from,
+                to: target.id,
+            }),
+        ))
+    }
     pub fn for_window(mut self, app: App, id: (u32, u32)) -> Result<Self> {
         ensure!(
             matches!(self.0, Action::Window(_,a) if a==app),
             "wrong context"
         );
-        self.1 = Some(id);
+        self.1 = Some(Binding::Active(id));
         Ok(self)
     }
 }
@@ -196,6 +219,7 @@ pub fn decide(text: &str, mode: Mode) -> Result<Decision> {
                     Action::Open(_)
                         | Action::NewWindow(_)
                         | Action::Window(..)
+                        | Action::Navigate(_)
                         | Action::Inspect(_)
                 )),
                 "app launches disabled; opt in with --apps"
@@ -273,7 +297,7 @@ pub enum WindowOp {
     Restore,
     Minimize,
 }
-pub struct WindowPermit(WindowOp, &'static str, Option<(u32, u32)>);
+pub struct WindowPermit(WindowOp, &'static str, Option<Binding>);
 impl Permit {
     pub fn into_window(self) -> Result<WindowPermit> {
         let Action::Window(op, app) = self.0 else {
@@ -284,7 +308,7 @@ impl Permit {
     }
 }
 impl WindowPermit {
-    pub fn consume(self) -> (WindowOp, &'static str, Option<(u32, u32)>) {
+    pub fn consume(self) -> (WindowOp, &'static str, Option<Binding>) {
         (self.0, self.1, self.2)
     }
 }
