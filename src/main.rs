@@ -25,7 +25,7 @@ fn cancelled() -> bool {
 
 const HELP: &str = "Kernmantle · offline English voice control for Linux
 
-  km preview "COMMAND"                     Parse only, no desktop actions
+  km preview COMMAND                       Parse only, no desktop actions
   km gui                                   Open the optional desktop interface
   km demo                                  Preview three built-in speech clips
   km doctor [--desktop | --json]           Full checks or desktop capabilities
@@ -288,7 +288,9 @@ fn main() -> Result<()> {
     match command.as_str() {
         "help" | "--help" | "-h" => println!("{HELP}"),
         "--version" => println!("km {}", env!("CARGO_PKG_VERSION")),
-        "preview" if rest.len()==1 => {respond(&rest[0],Mode::Preview,false,false,false)?;}
+        "preview" if rest.len() == 1 => {
+            respond(&rest[0], Mode::Preview, false, false, false)?;
+        }
         "commands" if rest.is_empty() => println!("{COMMANDS}"),
         "window" => {
             let permit = kern::window(rest)?;
