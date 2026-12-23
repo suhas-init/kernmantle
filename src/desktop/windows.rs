@@ -36,7 +36,7 @@ struct Display {
     c: RustConnection,
     root: Window,
 }
-fn with_display<T>(op: impl FnOnce(&Display) -> Result<T>) -> Result<T> {
+fn with_display<T>(op: impl FnOnce(Display) -> Result<T>) -> Result<T> {
     let display = env::var("DISPLAY").map_err(|_| Unsupported)?;
     let local = display.strip_prefix(':').context(Unsupported)?;
     let (id, screen) = local.split_once('.').unwrap_or((local, "0"));
@@ -71,7 +71,7 @@ fn with_display<T>(op: impl FnOnce(&Display) -> Result<T>) -> Result<T> {
         let _guard = done;
         let c = RustConnection::connect_to_stream_with_auth_info(stream, screen, name, data)?;
         let root = c.setup().roots.get(screen).context("unknown screen")?.root;
-        op(&Display { c, root })
+        op(Display { c, root })
     })
 }
 
@@ -150,7 +150,7 @@ impl Display {
     }
     fn apply(&self, permit: WindowPermit) -> Result<String> {
         self.supported()?;
-        let (op, path) = permit.consume();
+        let (op, path, expected) = permit.consume();
         let canonical = fs::canonicalize(path)?;
         let exe = canonical.as_path();
         let mut attempts = 0;
@@ -168,6 +168,10 @@ impl Display {
                 result => break result?,
             }
         };
+        ensure!(
+            expected.is_none_or(|id| id == target && self.state(id.0).is_ok_and(|s| s.0 && !s.1)),
+            "window context expired"
+        );
         let w = target.0;
         let (active, hidden, h, v) = self.state(w)?;
         if op == List {
@@ -307,6 +311,11 @@ pub fn execute(permit: WindowPermit) -> Result<String> {
     })
 }
 pub(super) fn focused_editor() -> Result<(Window, u32)> {
+    focused(crate::kern::App::Mousepad)
+}
+
+pub fn focused(app: crate::kern::App) -> Result<(Window, u32)> {
+    let path = fs::canonicalize(executable(app)?)?;
     x11_only()?;
     with_display(|d| {
         ensure!(
@@ -314,7 +323,7 @@ pub(super) fn focused_editor() -> Result<(Window, u32)> {
             Unsupported
         );
         d.supported()?;
-        let id = d.target(Path::new("/usr/bin/mousepad"))?;
+        let id = d.target(&path)?;
         let (active, hidden, ..) = d.state(id.0)?;
         // GTK may use a focus proxy child. Verify its server-side owner too.
         let focus = d.c.get_input_focus()?.reply()?.focus;
@@ -332,10 +341,30 @@ pub(super) fn focused_editor() -> Result<(Window, u32)> {
                 == Some(&id.1);
         ensure!(
             active && !hidden && (focus == id.0 || proxy),
-            "focus Mousepad"
+            "focus the approved window"
         );
         Ok(id)
     })
+}
+
+// A passive X11 subscription catches even a switch away and back between
+// two speech turns. No global input listener or recurring server queries.
+pub struct FocusWatch(Display);
+impl FocusWatch {
+    pub fn new(window: Window) -> Result<Self> {
+        with_display(|d| {
+            d.c.change_window_attributes(
+                window,
+                &ChangeWindowAttributesAux::new().event_mask(EventMask::FOCUS_CHANGE),
+            )?
+            .check()?;
+            ensure!(d.state(window)?.0, "window lost focus");
+            Ok(Self(d))
+        })
+    }
+    pub fn lost(&self) -> bool {
+        !matches!(self.0.c.poll_for_event(), Ok(None))
+    }
 }
 
 #[cfg(test)]

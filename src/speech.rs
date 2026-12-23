@@ -80,14 +80,17 @@ impl Engine {
     }
 
     pub fn with_browser(web: bool) -> Result<Self> {
-        Self::profile(web, false)
+        Self::load_profile(web, false, false)
     }
 
     pub fn prose(&self) -> bool {
         self.1
     }
 
-    pub fn profile(web: bool, prose: bool) -> Result<Self> {
+    pub fn writing(prose: bool) -> Result<Self> {
+        Self::load_profile(false, prose, true)
+    }
+    fn load_profile(web: bool, prose: bool, writing: bool) -> Result<Self> {
         let dir = model_dir();
         verify(&dir)?;
         let path = |i: usize| dir.join(FILES[i].0).into_os_string().into_string().ok();
@@ -95,7 +98,17 @@ impl Engine {
         // Sherpa prunes token alternatives before adding contextual scores.
         // Keep enough paths for multi-token words like COMPUTER. Bias whole
         // phrases, including refusals, without constraining the transcript.
-        let mut hints = include_bytes!("vocabulary.txt").to_vec();
+        // Prose gets only session controls. In particular, no launch,
+        // application or destructive editing vocabulary is boosted.
+        let mut hints = if prose {
+            b"COMPUTER STOP DICTATION\nCOMPUTER PAUSE DICTATION\nCOMPUTER RESUME DICTATION\nCOMPUTER FINISH DICTATION\nSTOP LISTENING\n".to_vec()
+        } else {
+            include_bytes!("vocabulary.txt").to_vec()
+        };
+        if writing && !prose {
+            hints
+                .extend_from_slice(b"\nSTART DICTATION\nSTART DICTATING\nSTART TYPING\nMOUSEPAD\n");
+        }
         // Leave the default decoder and cancellation vocabulary unchanged.
         if web {
             hints.extend_from_slice(include_bytes!("speech/browser.txt"));
@@ -103,8 +116,8 @@ impl Engine {
         let mut cfg = OnlineRecognizerConfig {
             decoding_method: Some("modified_beam_search".into()),
             max_active_paths: 8,
-            hotwords_buf: (!prose).then_some(hints),
-            hotwords_score: if prose { 0.0 } else { 4.0 },
+            hotwords_buf: Some(hints),
+            hotwords_score: if prose { 2.0 } else { 4.0 },
             ..Default::default()
         };
         // The pinned encoder identifies itself as zipformer2. Avoid a second ONNX session for auto-detection.

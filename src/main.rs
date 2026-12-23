@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod context;
 mod desktop;
 mod dictation;
 mod intent;
@@ -118,11 +119,25 @@ fn doctor() -> Result<()> {
 }
 
 fn respond(text: &str, mode: Mode, speak: bool, show: bool, gui: bool) -> Result<bool> {
+    respond_in(text, mode, speak, show, gui, None)
+}
+fn respond_in(
+    text: &str,
+    mode: Mode,
+    speak: bool,
+    show: bool,
+    gui: bool,
+    mut recent: Option<&mut context::Recent>,
+) -> Result<bool> {
     ensure!(!text.is_empty(), "no speech recognized");
     if show {
         println!("Heard: {text}");
     }
-    match kern::decide(text, mode)? {
+    let decision = match recent.as_mut() {
+        Some(r) => r.decide(text, mode)?,
+        None => kern::decide(text, mode)?,
+    };
+    match decision {
         Decision::Stop => {
             if gui {
                 ui::event("Paused", "Stopped listening.")
@@ -162,6 +177,10 @@ fn respond(text: &str, mode: Mode, speak: bool, show: bool, gui: bool) -> Result
                     eprintln!("{prompt}");
                 }
             }
+            let single = match permits.as_slice() {
+                [only] => Some(only.action()),
+                _ => None,
+            };
             let result = mantle::plan(permits);
             let replies = result.completed;
             for reply in &replies {
@@ -176,6 +195,9 @@ fn respond(text: &str, mode: Mode, speak: bool, show: bool, gui: bool) -> Result
                     replies.len(),
                     result.total
                 )));
+            }
+            if let (Some(r), Some(a)) = (recent, single) {
+                r.remember(a);
             }
             if speak {
                 if gui {
@@ -282,6 +304,7 @@ fn listen(args: &[String]) -> Result<()> {
             Mode::Preview => "PREVIEW · no desktop actions",
         }
     );
+    let mut recent = context::Recent::default();
     let mut capture = None;
     while !cancelled() && Instant::now() < deadline {
         if capture.is_none() {
@@ -300,7 +323,14 @@ fn listen(args: &[String]) -> Result<()> {
         if gui {
             ui::event("Processing", "Checking the command…");
         }
-        match respond(&text, mode, speak, has("--show-text"), gui) {
+        match respond_in(
+            &text,
+            mode,
+            speak,
+            has("--show-text"),
+            gui,
+            (!once && has("--apps")).then_some(&mut recent),
+        ) {
             Ok(true) => break,
             Ok(false) => {}
             Err(err) if once => return Err(err),

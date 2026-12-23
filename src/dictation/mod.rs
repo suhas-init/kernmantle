@@ -31,6 +31,8 @@ enum Turn<'a> {
     Pause,
     Resume,
     Start,
+    There,
+    Workflow(&'static str, Option<&'a str>),
     Edit(Edit<'a>),
     Text(&'a str, bool),
     Command,
@@ -58,6 +60,39 @@ fn parse<'a>(state: State, raw: &'a str) -> Turn<'a> {
     }
     if state == State::Command {
         if prefixed.is_some() {
+            if matches!(body, "start dictating there" | "start dictation there") {
+                return Turn::There;
+            }
+            // Split only after an approved application clause, exactly once.
+            if let Some((first, tail)) = body.split_once(" and ") {
+                let command = match first {
+                    "open mousepad"
+                    | "open mouse pad"
+                    | "open my text editor"
+                    | "open notepad"
+                    | "open the text editor" => Some("computer open mousepad"),
+                    "focus mousepad" | "focus mouse pad" => Some("computer focus mousepad"),
+                    _ => None,
+                };
+                if let Some(command) = command {
+                    let tail = tail.strip_prefix("then ").unwrap_or(tail);
+                    if matches!(
+                        tail,
+                        "start dictation"
+                            | "start dictating"
+                            | "start typing"
+                            | "write the following"
+                    ) {
+                        return Turn::Workflow(command, None);
+                    }
+                    if let Some(words) = tail
+                        .strip_prefix("type ")
+                        .or_else(|| tail.strip_prefix("write "))
+                    {
+                        return Turn::Workflow(command, Some(words));
+                    }
+                }
+            }
             if matches!(
                 body,
                 "start dictation" | "start dictating" | "write the following" | "start typing"
@@ -98,6 +133,7 @@ struct Session {
     plain: bool,
     show: bool,
     mode: Mode,
+    recent: crate::context::Recent,
     last: Instant,
 }
 impl Session {
@@ -146,6 +182,36 @@ impl Session {
         Ok(())
     }
 
+    fn workflow(&mut self, request: &str, words: Option<&str>) -> Result<()> {
+        ensure!(self.grant.is_some(), "writing permission required");
+        crate::desktop::windows::preflight(kern::App::Mousepad)?;
+        // The first step is a fixed command. Only its own permit can launch
+        // or focus. No words from the payload enter the command planner.
+        self.editor = None;
+        self.recent = Default::default();
+        crate::respond(request, self.mode, false, false, false)
+            .context("step one failed; writing skipped")?;
+        for _ in 0..20 {
+            ensure!(!cancelled(), "cancelled after step one");
+            if self.bind().is_ok() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        ensure!(
+            self.editor.is_some(),
+            "completed 1 of 2 steps; no unique, focused Mousepad document"
+        );
+        if let Some(words) = words {
+            let draft = self.history.append(words, true)?;
+            self.commit(draft, None)
+                .context("completed 1 of 2 steps; check Mousepad")?;
+        } else {
+            self.state = State::Dictating;
+        }
+        Ok(())
+    }
+
     fn turn(&mut self, text: &str) -> Result<()> {
         ensure!(
             text.len() <= 2048 && !text.chars().any(char::is_control),
@@ -162,6 +228,7 @@ impl Session {
             Turn::Resume => {
                 if self.state == State::Paused {
                     if let Some(g) = &self.grant {
+                        self.editor.as_mut().context("restart dictation")?.renew()?;
                         mantle::edit(
                             self.editor.as_mut().context("restart dictation")?,
                             g.edit(&self.history.current.text, &self.history.current.text)?,
@@ -170,6 +237,18 @@ impl Session {
                     self.state = State::Dictating;
                 }
             }
+            Turn::There => {
+                let id = self.recent.editor()?;
+                self.bind()?;
+                ensure!(
+                    self.editor
+                        .as_ref()
+                        .is_some_and(|target| target.matches(id)),
+                    "editor changed"
+                );
+                self.state = State::Dictating;
+            }
+            Turn::Workflow(request, words) => self.workflow(request, words)?,
             Turn::Start => {
                 self.bind()?;
                 self.state = State::Dictating;
@@ -188,7 +267,8 @@ impl Session {
             Turn::Command => {
                 self.editor = None;
                 self.history = History::default();
-                if crate::respond(text, self.mode, false, false, false)? {
+                if crate::respond_in(text, self.mode, false, false, false, Some(&mut self.recent))?
+                {
                     self.state = State::Stopped;
                 }
             }
@@ -239,6 +319,7 @@ pub fn run(args: &[String], direct: bool) -> Result<()> {
         grant,
         editor: None,
         history: History::default(),
+        recent: Default::default(),
         plain: has("--plain"),
         show: has("--show-text"),
         mode: Mode::Live {
@@ -264,13 +345,13 @@ pub fn run(args: &[String], direct: bool) -> Result<()> {
             session.bind()?;
         }
     }
-    let mut engine = Engine::profile(false, direct)?;
+    let mut engine = Engine::writing(direct)?;
     let mut capture = Capture::open()?;
     while !cancelled() && Instant::now() < deadline && session.state != State::Stopped {
         let prose = session.state != State::Command;
         if prose != engine.prose() {
             drop(engine);
-            engine = Engine::profile(false, prose)?;
+            engine = Engine::writing(prose)?;
         }
         eprintln!(
             "{}",
@@ -286,6 +367,12 @@ pub fn run(args: &[String], direct: bool) -> Result<()> {
             }
             break;
         };
+        if session.state == State::Dictating
+            && session.editor.as_ref().is_some_and(|target| target.lost())
+        {
+            session.state = State::Paused;
+            eprintln!("Focus changed · discarded segment · refocus Mousepad and explicitly resume");
+        }
         session.turn(&text)?;
         if once {
             break;
@@ -305,6 +392,7 @@ mod tests {
             grant: None,
             editor: None,
             history: History::default(),
+            recent: Default::default(),
             plain: false,
             show: false,
             mode: Mode::Preview,
@@ -385,6 +473,20 @@ mod tests {
             Turn::Resume
         ));
         assert!(matches!(parse(State::Dictating, "cancel"), Turn::Stop));
+        assert!(matches!(
+            parse(
+                State::Command,
+                "computer open my text editor and type apples and oranges"
+            ),
+            Turn::Workflow("computer open mousepad", Some("apples and oranges"))
+        ));
+        assert!(matches!(
+            parse(
+                State::Dictating,
+                "computer open mousepad and start dictation"
+            ),
+            Turn::Text(_, false)
+        ));
         assert!(kern::text_grant("mousepad", false).is_err());
         assert!(kern::text_grant("terminal", true).is_err());
     }

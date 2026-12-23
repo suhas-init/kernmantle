@@ -117,7 +117,17 @@ pub enum Decision {
 }
 
 #[derive(Debug)]
-pub struct Permit(Action);
+pub struct Permit(Action, Option<(u32, u32)>);
+impl Permit {
+    pub fn for_window(mut self, app: App, id: (u32, u32)) -> Result<Self> {
+        ensure!(
+            matches!(self.0, Action::Window(_,a) if a==app),
+            "wrong context"
+        );
+        self.1 = Some(id);
+        Ok(self)
+    }
+}
 
 impl Permit {
     pub fn action(&self) -> Action {
@@ -136,7 +146,7 @@ fn query(key: &str) -> Result<Query> {
 }
 
 pub fn status(key: &str) -> Result<Permit> {
-    Ok(Permit(Action::Status(query(key)?)))
+    Ok(Permit(Action::Status(query(key)?), None))
 }
 
 pub fn decide(text: &str, mode: Mode) -> Result<Decision> {
@@ -177,7 +187,12 @@ pub fn decide(text: &str, mode: Mode) -> Result<Decision> {
                 )),
                 "app launches disabled; opt in with --apps"
             );
-            Ok(Decision::Execute(actions.into_iter().map(Permit).collect()))
+            Ok(Decision::Execute(
+                actions
+                    .into_iter()
+                    .map(|action| Permit(action, None))
+                    .collect(),
+            ))
         }
     }
 }
@@ -202,7 +217,7 @@ pub fn browser_cli(args: &[String]) -> Result<Permit> {
         "up" => Op::Scroll(-1),
         _ => bail!("unsupported browser operation"),
     };
-    Ok(Permit(Action::Browser(op)))
+    Ok(Permit(Action::Browser(op), None))
 }
 
 // Semantic actions are never issued from a transcript. Each click is a
@@ -243,19 +258,19 @@ pub enum WindowOp {
     Restore,
     Minimize,
 }
-pub struct WindowPermit(WindowOp, &'static str);
+pub struct WindowPermit(WindowOp, &'static str, Option<(u32, u32)>);
 impl Permit {
     pub fn into_window(self) -> Result<WindowPermit> {
-        let Action::Window(op, app) = self.consume() else {
+        let Action::Window(op, app) = self.0 else {
             bail!("window permission required")
         };
         let path = crate::desktop::windows::executable(app)?;
-        Ok(WindowPermit(op, path))
+        Ok(WindowPermit(op, path, self.1))
     }
 }
 impl WindowPermit {
-    pub fn consume(self) -> (WindowOp, &'static str) {
-        (self.0, self.1)
+    pub fn consume(self) -> (WindowOp, &'static str, Option<(u32, u32)>) {
+        (self.0, self.1, self.2)
     }
 }
 pub fn window(args: &[String]) -> Result<WindowPermit> {
@@ -270,7 +285,7 @@ pub fn window(args: &[String]) -> Result<WindowPermit> {
         _ => bail!("unsupported application"),
     };
     if args.len() == 3 && args[0] == "list" {
-        return Ok(WindowPermit(List, path));
+        return Ok(WindowPermit(List, path, None));
     }
     ensure!(
         args[3..] == ["--apps", "--apply"],
@@ -283,7 +298,7 @@ pub fn window(args: &[String]) -> Result<WindowPermit> {
         "minimize" => Minimize,
         _ => bail!("unsupported window action"),
     };
-    Ok(WindowPermit(op, path))
+    Ok(WindowPermit(op, path, None))
 }
 
 // Text never becomes an Action or an executable argument.

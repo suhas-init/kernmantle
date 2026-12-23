@@ -25,6 +25,7 @@ struct Identity {
 }
 pub struct Editor {
     id: Identity,
+    watch: windows::FocusWatch,
     prefix: [u8; 32],
     start: i32,
 }
@@ -103,6 +104,7 @@ impl Editor {
             let t = find(&a, Path::new("/usr/bin/mousepad")).await?;
             let (id, doc) = snapshot(&t).await?;
             Ok(Self {
+                watch: windows::FocusWatch::new(id.window.0)?,
                 id,
                 prefix: Sha256::digest(doc.as_bytes()).into(),
                 start: doc.chars().count() as i32,
@@ -110,9 +112,24 @@ impl Editor {
         })
     }
 
+    pub fn lost(&self) -> bool {
+        self.watch.lost()
+    }
+    pub fn renew(&mut self) -> Result<()> {
+        ensure!(
+            windows::focused_editor()? == self.id.window,
+            "refocus the same Mousepad window"
+        );
+        self.watch = windows::FocusWatch::new(self.id.window.0)?;
+        Ok(())
+    }
+    pub fn matches(&self, window: (u32, u32)) -> bool {
+        self.id.window == window
+    }
+
     async fn verify(&self, t: &Target<'_>, expected: &str) -> Result<()> {
         let (id, doc) = snapshot(t).await?;
-        ensure!(self.id == id, "editor or tab changed");
+        ensure!(!self.lost() && self.id == id, "editor or tab changed");
         let prefix = doc
             .strip_suffix(expected)
             .context("dictated range changed")?;
