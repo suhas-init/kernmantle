@@ -1,8 +1,19 @@
 <!doctype html>
+<html lang="en">
 <meta charset="utf-8">
 <title>Kernmantle</title>
-<body style="width:280px;padding:12px;font:15px sans-serif;overflow-wrap:anywhere">
-<strong>Kernmantle</strong>
-<p id="detail">Allow page controls on this tab. If the badge shows !, check the native host.</p>
-<div hidden><button id="deny">Cancel</button> <button id="allow">Confirm</button></div>
+<style>
+  :root { color-scheme: light dark; }
+  body { width: 292px; margin: 0; padding: 18px; font: 15px/1.5 system-ui, sans-serif; }
+  header { display: flex; align-items: center; gap: 10px; font-size: 17px; }
+  #detail { overflow-wrap: anywhere; white-space: pre-wrap; unicode-bidi: plaintext; }
+  div:not([hidden]) { display: flex; gap: 10px; }
+  button { flex: 1; padding: 7px; font: inherit; border-radius: 7px; border: 1px solid GrayText; }
+  button:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+  #deny { font-weight: bold; }
+</style>
+<header><img src="kernmantle.svg" alt="" width="32" height="32"><strong>Kernmantle</strong></header>
+<p id="detail" aria-live="polite">Allow page controls on this tab. If the badge shows !, check the native host.</p>
+<div hidden><button id="deny">Cancel</button><button id="allow">Confirm</button></div>
 <script src="review.js"></script>
+</html>

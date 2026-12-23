@@ -4,6 +4,7 @@ browser.runtime.getBackgroundPage().then(bg => {
   if (!pending) return;
   document.querySelector("#detail").textContent = pending.text;
   document.querySelector("div").hidden = false;
+  document.getElementById("deny").focus();
   for (const id of ["deny","allow"]) {
     document.getElementById(id).onclick = () => {
       bg.answer(pending.id,id === "allow");

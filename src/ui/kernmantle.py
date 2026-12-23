@@ -12,7 +12,7 @@ try:
     import gi
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
-    from gi.repository import Gdk, Gio, GLib, Gtk, Pango
+    from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 except (ImportError, ValueError):
     sys.exit("Install python3-gi and gir1.2-gtk-3.0 for the desktop interface.")
 
@@ -141,7 +141,18 @@ class Assistant(Gtk.Window):
         self.connect("key-press-event", self.key)
 
         head = Gtk.HeaderBar(show_close_button=True)
-        head.set_custom_title(label("kernmantle", "word"))
+        brand = Gtk.Box(spacing=8)
+        base = Path(__file__).resolve()
+        icon = (base.parents[2] / "assets/kernmantle.svg" if base.parent.name == "ui"
+                else base.parents[1] / "icons/hicolor/scalable/apps/kernmantle.svg")
+        try:
+            pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(icon), 30, 30, True)
+            brand.add(Gtk.Image.new_from_pixbuf(pixbuf))
+            self.set_icon(pixbuf)
+        except GLib.Error:
+            pass  # The text title still works without an SVG loader.
+        brand.add(label("Kernmantle", "word"))
+        head.set_custom_title(brand)
         self.set_titlebar(head)
         self.settings = button("Settings", lambda *_: self.navigate("settings"))
         self.commands = button("Commands", lambda *_: self.navigate("commands"))
@@ -222,7 +233,7 @@ class Assistant(Gtk.Window):
                 ("Information", "What time is it?  ·  What is the date?\nBattery  ·  Memory  ·  Disk  ·  CPU  ·  Uptime  ·  Network  ·  Volume"),
                 ("Audio and media", "Mute  ·  Unmute  ·  Volume up  ·  Volume down\nPlay music  ·  Pause music  ·  Next track"),
                 ("Apps with permission", "Open calculator  ·  Open files  ·  Open Firefox\nOnly installed, approved targets can launch."),
-                ("Firefox with permission", "Open GitHub  ·  Previous tab  ·  Scroll down two pages\nClick the extension button for page access or confirmation."),
+                ("Firefox with permission", "Open GitHub  ·  Previous tab  ·  Show numbers\nClick the extension button for page access or confirmation."),
                 ("Dictation", "Start dictation on Home. Say “comma”, “full stop” or “new paragraph”. Use “literal” to escape formatting. Try “computer, scratch that” or “computer, pause dictation”."),
                 ("End a turn", "Say “stop listening” or press Escape.")]:
             commands.add(label(heading, "mode"))
@@ -234,7 +245,7 @@ class Assistant(Gtk.Window):
         for item in (self.listen, self.stop):
             item.set_size_request(-1, 50)
             actions.add(item)
-        shell.pack_end(label("Local speech only. No recording or transcript is saved.", "hint"), False, False, 0)
+        shell.pack_end(label("Speech stays local. Apps and websites can use the network.", "hint"), False, False, 0)
         shell.pack_end(actions, False, False, 0)
         self.show_all()
         self.navigate("home")
