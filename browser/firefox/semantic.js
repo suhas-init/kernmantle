@@ -8,17 +8,18 @@
   const nonce = globalThis.kmDocument = crypto.getRandomValues(new Uint32Array(4)).join("-");
   const excluded = "[hidden],[inert],[aria-hidden=true i],[aria-disabled=true i],:disabled," +
     "input,textarea,select,option,[contenteditable],[role=textbox],[role=searchbox]," +
-    "[autocomplete],script,style,noscript,template,iframe,object,embed";
+    "[autocomplete],form,[role=form],[role=combobox],[role=listbox],[role=spinbutton],script,style,noscript,template,iframe,object,embed";
   const heading = "h1,h2,h3,h4,h5,h6,[role=heading]";
   const section = "section,[role=region],article,main";
   const navigation = "nav,[role=navigation]";
   const link = "a[href],[role=link]";
   const control = "button,[role=button],summary,[role=tab],[role=switch],[role=checkbox]";
   const selector = [heading,section,navigation,link,control].join(",");
-  const sensitive = /password|passcode|passphrase|credentials?|pin code|security key|one.time|otp|two.factor|authenticat|verification code|security code|secret|token|api.key|private key|credit card|recovery|account|sign.in|log.in|\d{4,}|@|[a-z0-9_-]{25,}/i;
+  const sensitive = /password|passcode|passphrase|credentials?|pin code|security key|one.time|otp|two.factor|authenticat|verification code|security code|secret|token|api.key|private key|credit card|recovery|account|sign.in|log.in|(?:\d[ .-]?){4,}|@|[a-z0-9_-]{25,}/i;
   const clean = s => (s || "").replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g," ")
     .replace(/\s+/g," ").trim();
   function safe(s, limit = 64) {
+    if (!s || s.length > limit+64) return "";
     s = clean(s);
     return s.length <= limit && !sensitive.test(s) ? s : "";
   }
@@ -36,7 +37,7 @@
   }
 
   // Never use innerHTML, value or the text of hidden descendants.
-  function text(el, limit = 64) {
+  function text(el, limit = 64, viewport = true) {
     const walker = document.createTreeWalker(el,NodeFilter.SHOW_TEXT);
     let result = "", count = 0;
     for (let node; (node = walker.nextNode());) {
@@ -47,6 +48,8 @@
       range.selectNodeContents(node);
       const r = range.getBoundingClientRect();
       if (r.width < 1 || r.height < 1) continue;
+      if (viewport && (r.right <= 0 || r.left >= innerWidth || r.bottom <= 0 || r.top >= innerHeight ||
+          !visible(parent))) continue;
       result += " " + node.data;
       if (result.length > limit + 64) return "";
     }
@@ -68,8 +71,8 @@
     const ref = id && document.getElementById(id);
     const landmark = kind === "section" || kind === "navigation";
     const title = landmark ? el.querySelector(heading) : el;
-    const words = title && visible(title,viewport) ? text(title) : "";
-    const name = label ? safe(label) : ref && visible(ref,viewport) ? text(ref) : words;
+    const words = title && visible(title,viewport) ? text(title,64,viewport) : "";
+    const name = label ? safe(label) : ref && visible(ref,viewport) ? text(ref,64,viewport) : words;
     if (!name && !(kind === "navigation" && !label)) return null;
     return {el,kind,name:name || "Navigation",words};
   }
@@ -80,18 +83,20 @@
     if (!el.matches("a[href]") || el.matches("[download],[ping],[target],[onclick],[role]:not([role=link])")) return null;
     const raw = el.getAttribute("href");
     if (!/^#[A-Za-z][\w.-]{0,79}$/.test(raw) || el.href !== location.href.split("#")[0]+raw) return null;
-    const target = document.getElementById(raw.slice(1));
+    const id = raw.slice(1);
+    const target = document.getElementById(id);
+    if (document.querySelectorAll("#"+CSS.escape(id)).length !== 1) return null;
     if (!target?.matches(heading+","+section+","+navigation) || !visible(target,false)) return null;
     return target;
   }
 
-  function scan(rendered = false) {
+  function scan(rendered = false, filter = selector) {
     const out = [];
     const walker = document.createTreeWalker(document.body,NodeFilter.SHOW_ELEMENT);
     let visited = 0;
     for (let el; (el=walker.nextNode());) {
       if (++visited > 6000 || out.length >= 200) throw new Error("limit");
-      if (!el.matches(rendered ? [heading,section,navigation,link].join(",") : selector)) continue;
+      if (!el.matches(filter)) continue;
       const entry = item(el,!rendered);
       if (entry) out.push(entry);
     }
@@ -190,7 +195,8 @@
     const needle = normalized(arg);
     if (!needle) return "Please specify a name.";
     const follow = op === "follow";
-    const matches = scan(!follow).filter(e => {
+    const candidates = op === "section" ? [heading,section,navigation] : [heading,section,navigation,link];
+    const matches = scan(!follow,follow ? link : candidates.join(",")).filter(e => {
       if (follow && e.kind !== "link") return false;
       if (op === "section" && e.kind === "link") return false;
       return [e.words,e.name].some(s => {
@@ -225,7 +231,7 @@
       return Math.abs(scrollY-old.y)<2 ? "Previous position restored." : "Page position changed.";
     }
     const next = op === "nextHeading";
-    const headings = scan(true).filter(e => e.kind === "heading");
+    const headings = scan(true,heading).filter(e => e.kind === "heading");
     const nearby = headings.map(e => ({el:e.el,y:e.el.getBoundingClientRect().top}))
       .filter(p => next ? p.y > 2 : p.y < -2).sort((a,b) => next ? a.y-b.y : b.y-a.y);
     if (!nearby.length) return "No further heading.";
@@ -281,7 +287,9 @@
     if (op === "identity") return location.hostname.slice(0,100)+" · "+(safe(document.title,100) || "Title unavailable");
     if (op === "select") return select(arg);
     if (op === "numbers") hide();
-    const entries = scan();
+    const filter = {links:link,headings:heading,controls:link+","+control,numbers:link+","+control,
+      navigation:[navigation,section,link].join(",")};
+    const entries = scan(false,filter[op]);
     const controls = entries.filter(e => ["link","button","control"].includes(e.kind));
     if (op === "numbers") return show(controls);
     const rows = op === "controls" ? controls : entries.filter(e =>

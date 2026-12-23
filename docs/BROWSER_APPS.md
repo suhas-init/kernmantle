@@ -108,6 +108,68 @@ Respond to Firefox's own unsaved-work dialogs yourself. Window closure and
 history-based reopening are unsupported. Use Firefox's Reopen Closed Tab
 manually. A target change, denial or timeout stops the request.
 
+## Screen-aware navigation
+
+Use a regular HTML page in the one connected Firefox window. Click the
+Kernmantle toolbar button on that tab, dismiss the popup, then use
+`km listen --apply --web`. Add `--speak` for local eSpeak NG feedback.
+In GTK enable browser control for each live turn and optionally enable
+spoken feedback. Try `km preview "Computer, open number five"` to check
+the interpretation without accessing Firefox.
+
+| Goal | Say after “Computer” |
+| --- | --- |
+| Inspect | What can I click? · Show available links · Show page headings · Show navigation options · What page am I on? |
+| Number the viewport | Show numbers · Show clickable elements · Refresh numbers · Hide numbers |
+| Choose a badge | Open number five · Click number twelve |
+| Follow by name | Open the documentation · Follow the installation link |
+| Move through text | Go to the downloads section · Scroll to system requirements · Next heading · Previous heading · Return to previous reading position |
+| Read | Read this paragraph · Read the selected text · Read the headings · Read the page title |
+
+For typed checks use `km browser --apply --web` followed by `links`,
+`numbers`, `select 5`, `hide`, `follow installation`, `section downloads`
+or `locate "system requirements"`. These operations use the same permits.
+
+### What a number can do
+
+Numbers identify at most 20 eligible controls in the current viewport.
+Overcrowded targets may be omitted. The red and white badges expire after
+30 seconds. Escape in the page, cancellation, scrolling, resizing, changing
+tabs, navigation and DOM mutations clear them. Ask for fresh numbers after
+a change. Frequently updating pages may invalidate them immediately.
+
+Only an ordinary link pointing to an existing heading or landmark in the
+same document can be followed. Selection scrolls to the destination without
+invoking page click handlers. Buttons, external URLs, downloads and scripts
+require manual interaction. Use the separate approved-site commands for
+web navigation. Page labels and badges are untrusted visual information.
+
+“Follow” considers visible links. Section and scroll commands can locate
+rendered headings and landmarks below the fold. Matching uses normalized
+words from text and accessible names. Ambiguous visible matches get
+numbered choices. Give a more specific name for off-screen duplicates.
+A scroll command moves to the matched element itself. A previous vertical
+position can be restored once within a minute on the same page.
+
+### Privacy and limits
+
+The extension injects fixed top-frame code under activeTab. No additional
+permissions, screenshots or continuous scanning are used. Inspection
+visits up to 6,000 elements and 200 eligible entries, returning up to five
+short labels. Frames, private windows and privileged pages are excluded.
+The extension keeps document-local references only while badges are live.
+Only bounded, single-line feedback crosses to km. It is displayed locally
+and never enters the parser. Avoid redirecting output to persistent logs.
+
+For reading, use a single fully visible plain-text paragraph or select a
+portion of one. Inline markup, fields, editable areas, forms, long text,
+numbers in paragraphs and common secret patterns are excluded. The filter
+cannot recognize every private phrase. Only request reading on pages you
+trust. Without spoken feedback the result is visual. Speech uses local
+standard input with microphone capture stopped. Interrupt playback with
+Ctrl+C or GTK Stop. “Stop reading” ends a listening turn. Voice interruption
+during speech, reading continuation and find-next history are unsupported.
+
 ## Sites and privacy
 
 Speech decoding and parsing stay local. Standard use records no transcript
@@ -149,14 +211,32 @@ permits through `mantle::plan`. Check every step before dispatch and
 recheck actual targets at execution. Keep free text out of executable names,
 arguments, general browser messages and UI logs.
 
+For Agent B, keep browser parsing in `src/intent/browser.rs` and page
+capabilities in `desktop::browser::Page`. Preserve the browser CLI allowlist,
+web-only cancellation cleanup, and `mantle::speak` standard-input transport
+when merging the shared files. Keep page replies out of dictation,
+contextual history and follow-up commands. Reserve “read the selected text”
+for the explicitly granted Firefox context.
+
 Run `cargo test --locked --release` and `node tests/browser.js` for the
 Rust suite and simulated extension guard cases. `scripts/browser-smoke`
 uses the release binary, local models, Firefox ESR (or set `FIREFOX`),
 FFmpeg with Flite, PulseAudio and its utilities. Run as a regular user
 with no other bridge. It creates a disposable profile, loopback fixture,
-test-only Marionette session and private virtual microphone.
+test-only Marionette session and private virtual microphone. The isolated
+test uses Firefox's system-access driver flag solely for clicking its
+toolbar button in browser chrome. The installed extension and km never
+enable that flag. Firefox versions with different toolbar IDs may require
+a fixture update.
 
 ### Beta verification
+
+The Phase 5A.2 Firefox ESR test refused access before the toolbar grant.
+Synthetic “computer show numbers” through private PulseAudio and offline
+speech recognition displayed five badges. Typed checks covered local
+fragment navigation, changed links, Escape, duplicate labels, heading
+jumps, previous position, paragraph and selection extraction, and
+verification-code filtering. Local speech playback was not exercised.
 
 In an isolated Firefox ESR 153.5.1 profile, synthetic “computer go back”
 passed through live PulseAudio capture and the existing offline recognizer.
@@ -167,8 +247,8 @@ synthetic new-tab variants were misrecognized as “opened a new tab” and
 
 The extension guard tests cover changed targets, private and multiple
 windows, search encoding, confirmation, abort and replay with simulated
-browser APIs. Actual external navigation, search, closure prompts, page
-access, Chromium, GTK interaction and app window behavior still need desktop
+browser APIs. Actual external navigation, search, closure prompts,
+Chromium, GTK interaction and app window behavior still need desktop
 verification. The four-phrase release sample averaged 4.52 microseconds per
 preview over 4,000 iterations. A separate offline WAV preview peaked at
 160,712 KiB RSS including model loading on the test host.

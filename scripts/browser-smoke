@@ -26,6 +26,8 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         <nav aria-label="Guide">
           <a id="guide" href="#install">Installation</a>
           <a href="#install">Details</a> <a href="#privacy">Details</a>
+          <a style="display:none" href="#install">Invisible</a>
+          <a aria-disabled="true" href="#install">Inactive</a>
           <a hidden href="#install">Hidden link</a>
           <a href="/unsafe" download>File</a>
         </nav>
@@ -49,7 +51,7 @@ def voice(exe, clip, env):
             time.sleep(0.5)
             sp.run(["paplay", "-d", "test_input", "--latency-msec=40", clip],
                    env=env, timeout=10, check=True)
-            SMOKE["wait_for"](child, "Firefox accepted go back")
+            SMOKE["wait_for"](child, "Showing 5 numbers")
             assert child.wait(timeout=5) == 0
         finally:
             if child.poll() is None:
@@ -105,6 +107,7 @@ def exercise(sock, server, exe, clip, env):
     # Use Firefox's own toolbar in this disposable test profile. No direct
     # permission changes and no extension code or page scripts in chrome.
     call("Marionette:SetContext", value="chrome")
+
     def click(selector):
         item = call("WebDriver:FindElement", using="css selector", value=selector)["value"]
         call("WebDriver:ElementClick", id=next(iter(item.values())))
@@ -118,8 +121,26 @@ def exercise(sock, server, exe, clip, env):
     assert "Getting started" in control("headings")
     items = control("controls")
     assert "Installation" in items and "Submit" in items
-    assert not any(label in items for label in ("Hidden", "Disabled", "private-fixture"))
+    assert not any(label in items for label in ("Hidden", "Disabled", "Inactive", "Invisible", "private-fixture"))
     assert "Guide" in control("navigation")
+    assert "Installation" in control("links")
+    assert "System requirements" not in control("headings")
+    fixture("document.body.insertAdjacentHTML('beforeend','<h2 id=install>Duplicate ID</h2>')")
+    assert "manual" in control("follow","installation")
+    fixture("document.body.lastElementChild.remove()")
+    assert "Local introduction." in control("paragraph")
+    assert fixture("""
+        const node = document.querySelector('p').firstChild;
+        const selection = window.getSelection();
+        selection.setBaseAndExtent(node, 0, node, node.length);
+        return selection.toString();
+    """) == "Local introduction."
+    selected = control("selection")
+    assert "Local introduction." in selected, selected
+    fixture("window.getSelection().removeAllRanges()")
+    fixture("document.querySelector('p').textContent='Verification code 123456'")
+    assert "123456" not in control("paragraph")
+    fixture("document.querySelector('p').textContent='Local introduction.'")
     assert "Showing 5" in control("numbers")
     overlay = "return document.documentElement.lastElementChild.localName === 'div'"
     assert fixture(overlay)
@@ -138,13 +159,28 @@ def exercise(sock, server, exe, clip, env):
     assert "in view" in control("select","1")
     assert fixture("return Math.abs(document.getElementById('install').getBoundingClientRect().top)<2")
     assert not fixture(overlay)
+    assert "restored" in control("return-position")
+    assert "Multiple matches" in control("follow","details")
+    assert fixture(overlay) and fixture("return scrollY===0")
+    assert "hidden" in control("hide")
+    assert not fixture(overlay)
+    assert "in view" in control("follow","installation")
+    assert "restored" in control("return-position")
+    assert "in view" in control("section","privacy policy")
+    assert "in view" in control("previous-heading")
+    assert "in view" in control("next-heading")
+    assert "in view" in control("locate","system requirements")
     fixture("window.scrollTo(0,0)")
+    time.sleep(0.1)
     print("Page inspection, numbering, safe navigation and stale guards passed", flush=True)
+    voice(exe, clip, env)
+    assert fixture(overlay)
+    control("hide")
     control("zoom-in")
     assert len(call("WebDriver:GetWindowHandles")) == 1
     call("WebDriver:Navigate", url=f"http://127.0.0.1:{server.server_port}/second")
     assert call("WebDriver:GetTitle")["value"] == "Second"
-    voice(exe, clip, env)
+    control("back")
     for _ in range(20):
         if call("WebDriver:GetTitle")["value"] == "Local Kernmantle":
             break
@@ -168,7 +204,7 @@ def test(env):
     env["XDG_CACHE_HOME"] = str(home)
     clip = home / "speech.wav"
     sp.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
-            "flite=text='computer go back':voice=slt", "-ar", "16000", clip],
+            "flite=text='computer show numbers':voice=slt", "-ar", "16000", clip],
            check=True, env=env)
     sp.run([ROOT / "scripts/browser-install", exe], env=env, check=True)
     profile = home / "profile"
