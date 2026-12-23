@@ -260,25 +260,8 @@ fn player(action: Media) -> Result<String> {
     Ok(format!("Sent {verb} to the player."))
 }
 
-pub const APPS: [App; 17] = [
-    App::Chromium,
-    App::FileManager,
-    App::Dolphin,
-    App::Thunar,
-    App::Code,
-    App::Codium,
-    App::Office,
-    App::Vlc,
-    App::Settings,
-    App::Calendar,
-    App::Monitor,
-    App::Mate,
-    App::Calculator,
-    App::Files,
-    App::Editor,
-    App::Firefox,
-    App::Terminal,
-];
+pub use crate::desktop::app_registry::APPS;
+use crate::desktop::app_registry::{new_window, resolve_app};
 
 pub fn app_path(app: App) -> Option<&'static str> {
     resolve_app(app, |p| {
@@ -286,62 +269,11 @@ pub fn app_path(app: App) -> Option<&'static str> {
     })
 }
 
-fn resolve_app(app: App, installed: impl Fn(&str) -> bool) -> Option<&'static str> {
-    let paths: &[&str] = match app {
-        App::Chromium => &["/usr/bin/chromium", "/usr/bin/chromium-browser"],
-        App::Files => &["/usr/bin/nautilus"],
-        App::Dolphin => &["/usr/bin/dolphin"],
-        App::Thunar => &["/usr/bin/thunar"],
-        App::Code => &["/usr/bin/code"],
-        App::Codium => &["/usr/bin/codium"],
-        App::Office => &["/usr/bin/libreoffice"],
-        App::Vlc => &["/usr/bin/vlc"],
-        App::Settings => &[
-            "/usr/bin/gnome-control-center",
-            "/usr/bin/systemsettings",
-            "/usr/bin/xfce4-settings-manager",
-        ],
-        App::Calendar => &["/usr/bin/gnome-calendar", "/usr/bin/korganizer"],
-        App::Monitor => &[
-            "/usr/bin/gnome-system-monitor",
-            "/usr/bin/plasma-systemmonitor",
-            "/usr/bin/xfce4-taskmanager",
-        ],
-        App::Mate => &["/usr/bin/mate-calc"],
-        App::Firefox => &["/usr/bin/firefox-esr", "/usr/bin/firefox"],
-        App::Calculator => &[
-            "/usr/bin/gnome-calculator",
-            "/usr/bin/kcalc",
-            "/usr/bin/galculator",
-            "/usr/bin/mate-calc",
-        ],
-        App::Terminal => &[
-            "/usr/bin/gnome-terminal",
-            "/usr/bin/xfce4-terminal",
-            "/usr/bin/konsole",
-            "/usr/bin/xterm",
-        ],
-        App::FileManager => &["/usr/bin/nautilus", "/usr/bin/thunar", "/usr/bin/dolphin"],
-        App::Editor => &[
-            "/usr/bin/gnome-text-editor",
-            "/usr/bin/gedit",
-            "/usr/bin/mousepad",
-            "/usr/bin/kate",
-        ],
-    };
-    let mut found = paths.iter().copied().filter(|p| installed(p));
-    let first = found.next()?;
-    if app == App::FileManager && found.next().is_some() {
-        return None;
-    }
-    Some(first)
-}
-
 // Launching many persistent GUI processes must not grow an unbounded
 // number of child waiters in a listening session.
 static RUNNING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 const MAX_CHILDREN: usize = 8;
-fn launch(app: App) -> Result<String> {
+fn launch(app: App, args: &[&str]) -> Result<String> {
     ensure!(crate::desktop::graphical(), "no desktop session");
     let path = app_path(app).context("approved application not installed or ambiguous")?;
     ensure!(!cancelled(), "cancelled");
@@ -355,6 +287,7 @@ fn launch(app: App) -> Result<String> {
         "unsafe application permissions"
     );
     let mut child = Command::new(path)
+        .args(args)
         .current_dir("/")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -392,7 +325,12 @@ pub fn speak(reply: &str) -> Result<()> {
 /// at dispatch because a desktop may change after the check.
 fn preflight(action: Action) -> Result<()> {
     match action {
-        Action::Open(a) => {
+        Action::Apps => {}
+        Action::Window(_, a) => crate::desktop::windows::preflight(a)?,
+        Action::Open(a) | Action::NewWindow(a) => {
+            if matches!(action, Action::NewWindow(_)) {
+                new_window(a)?;
+            }
             ensure!(
                 app_path(a).is_some(),
                 "approved application not installed or ambiguous"
@@ -444,7 +382,7 @@ fn process(
         if total > 1 {
             let launches = permits
                 .iter()
-                .filter(|p| matches!(p.action(), Action::Open(_)))
+                .filter(|p| matches!(p.action(), Action::Open(_) | Action::NewWindow(_)))
                 .count();
             ensure!(
                 RUNNING.load(std::sync::atomic::Ordering::Relaxed) + launches <= MAX_CHILDREN,
@@ -472,13 +410,19 @@ fn process(
 
 fn execute(permit: Permit) -> Result<String> {
     ensure!(!cancelled(), "cancelled");
+    if matches!(permit.action(), Action::Window(..)) {
+        return crate::desktop::windows::execute(permit.into_window()?);
+    }
     match permit.consume() {
         Action::Status(q) => Ok(q.read()?.to_string()),
         Action::Time => Ok(chrono::Local::now().format("It is %H:%M.").to_string()),
         Action::Date => Ok(chrono::Local::now()
             .format("Today is %A, %B %-d.")
             .to_string()),
-        Action::Open(app) => launch(app),
+        Action::Window(..) => unreachable!(),
+        Action::Apps => Ok(crate::desktop::apps::available()),
+        Action::Open(app) => launch(app, app.args()),
+        Action::NewWindow(app) => launch(app, new_window(app)?),
         Action::Volume(change) => sound(change),
         Action::Player(change) => player(change),
     }

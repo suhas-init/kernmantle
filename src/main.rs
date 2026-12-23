@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 mod desktop;
+mod intent;
 mod kern;
 mod mantle;
 mod mic;
@@ -24,6 +25,7 @@ fn cancelled() -> bool {
 
 const HELP: &str = "Kernmantle · offline English voice control for Linux
 
+  km preview "COMMAND"                     Parse only, no desktop actions
   km gui                                   Open the optional desktop interface
   km demo                                  Preview three built-in speech clips
   km doctor [--desktop | --json]           Full checks or desktop capabilities
@@ -121,7 +123,10 @@ fn respond(text: &str, mode: Mode, speak: bool, show: bool, gui: bool) -> Result
             return Ok(true);
         }
         Decision::Preview(actions) => {
-            let names = actions.into_iter().map(Action::label).collect::<Vec<_>>();
+            let names = actions
+                .into_iter()
+                .map(Action::description)
+                .collect::<Vec<_>>();
             if gui {
                 ui::event("Preview", &names.join(" → "));
             }
@@ -133,7 +138,7 @@ fn respond(text: &str, mode: Mode, speak: bool, show: bool, gui: bool) -> Result
                     "Executing",
                     &permits
                         .iter()
-                        .map(|p| p.action().label())
+                        .map(|p| p.action().description())
                         .collect::<Vec<_>>()
                         .join(" → "),
                 );
@@ -283,6 +288,7 @@ fn main() -> Result<()> {
     match command.as_str() {
         "help" | "--help" | "-h" => println!("{HELP}"),
         "--version" => println!("km {}", env!("CARGO_PKG_VERSION")),
+        "preview" if rest.len()==1 => {respond(&rest[0],Mode::Preview,false,false,false)?;}
         "commands" if rest.is_empty() => println!("{COMMANDS}"),
         "window" => {
             let permit = kern::window(rest)?;

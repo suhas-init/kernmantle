@@ -3,26 +3,8 @@
 use crate::desktop::system::Query;
 use anyhow::{bail, ensure, Result};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum App {
-    Firefox,
-    Calculator,
-    Terminal,
-    Files,
-    Editor,
-    Chromium,
-    FileManager,
-    Dolphin,
-    Thunar,
-    Code,
-    Codium,
-    Office,
-    Vlc,
-    Settings,
-    Calendar,
-    Monitor,
-    Mate,
-}
+pub use crate::desktop::app_registry::App;
+use crate::intent;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sound {
@@ -43,6 +25,9 @@ pub enum Media {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Open(App),
+    NewWindow(App),
+    Window(WindowOp, App),
+    Apps,
     Volume(Sound),
     Player(Media),
     Status(Query),
@@ -51,25 +36,28 @@ pub enum Action {
 }
 
 impl Action {
+    pub fn description(self) -> String {
+        match self {
+            Self::Window(_, app) | Self::NewWindow(app) => format!(
+                "{} · {}",
+                self.label(),
+                app.label().trim_start_matches("open ")
+            ),
+            _ => self.label().into(),
+        }
+    }
     pub fn label(self) -> &'static str {
         match self {
-            Self::Open(App::Firefox) => "open Firefox",
-            Self::Open(App::Calculator) => "open calculator",
-            Self::Open(App::Terminal) => "open terminal",
-            Self::Open(App::Files) => "open files",
-            Self::Open(App::Chromium) => "open chromium",
-            Self::Open(App::FileManager) => "open file manager",
-            Self::Open(App::Dolphin) => "open dolphin",
-            Self::Open(App::Thunar) => "open thunar",
-            Self::Open(App::Code) => "open visual studio code",
-            Self::Open(App::Codium) => "open vscodium",
-            Self::Open(App::Office) => "open libreoffice",
-            Self::Open(App::Vlc) => "open vlc",
-            Self::Open(App::Settings) => "open settings",
-            Self::Open(App::Calendar) => "open calendar",
-            Self::Open(App::Monitor) => "open system monitor",
-            Self::Open(App::Mate) => "open mate calculator",
-            Self::Open(App::Editor) => "open text editor",
+            Self::Open(a) => a.label(),
+            Self::NewWindow(_) => "open a new window",
+            Self::Window(op, _) => match op {
+                WindowOp::Focus => "focus",
+                WindowOp::Minimize => "minimize",
+                WindowOp::Maximize => "maximize",
+                WindowOp::Restore => "restore",
+                WindowOp::List => "list windows",
+            },
+            Self::Apps => "list available applications",
             Self::Volume(Sound::Mute) => "mute",
             Self::Volume(Sound::Unmute) => "unmute",
             Self::Volume(Sound::Louder) => "increase volume",
@@ -85,28 +73,9 @@ impl Action {
     }
 }
 
-fn parse_clause(text: &str) -> Result<Action> {
+pub(crate) fn parse_clause(text: &str) -> Result<Action> {
     use Action::*;
     Ok(match text {
-        "open firefox" | "open fire fox" | "open browser" => Open(App::Firefox),
-        "open calculator" | "open the calculator" => Open(App::Calculator),
-        "open terminal" | "open the terminal" => Open(App::Terminal),
-        "open chromium" => Open(App::Chromium),
-        "open dolphin" => Open(App::Dolphin),
-        "open thunar" => Open(App::Thunar),
-        "open visual studio code" => Open(App::Code),
-        "open vscodium" => Open(App::Codium),
-        "open libreoffice" => Open(App::Office),
-        "open vlc" => Open(App::Vlc),
-        "open settings" => Open(App::Settings),
-        "open calendar" => Open(App::Calendar),
-        "open system monitor" => Open(App::Monitor),
-        "open mate calculator" => Open(App::Mate),
-        "open vs code" => Open(App::Code),
-        // Speech can drop “GNOME”. Both forms must have identical authority.
-        "open files" | "open gnome files" | "open nautilus" => Open(App::Files),
-        "open file manager" => Open(App::FileManager),
-        "open text editor" | "open the text editor" => Open(App::Editor),
         "mute" | "mute sound" | "mute the sound" | "mute audio" => Volume(Sound::Mute),
         "unmute" | "unmute sound" | "unmute audio" | "un mute" => Volume(Sound::Unmute),
         "increase volume" | "volume up" | "turn up the volume" => Volume(Sound::Louder),
@@ -166,44 +135,24 @@ pub fn status(key: &str) -> Result<Permit> {
 }
 
 pub fn decide(text: &str, mode: Mode) -> Result<Decision> {
-    ensure!(
-        text.len() <= 160 && text.bytes().all(|b| b.is_ascii_alphabetic() || b == b' '),
-        "expected a short English command"
-    );
-    let normalized = text
-        .split_ascii_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_ascii_lowercase();
+    let normalized = intent::normalize(text)?;
     let prefixed = normalized.strip_prefix("computer ");
-    let body = prefixed.unwrap_or(&normalized);
+    let body = intent::polite(prefixed.unwrap_or(&normalized));
     if matches!(body, "stop listening" | "cancel" | "stop") {
         return Ok(Decision::Stop);
     }
     if matches!(mode, Mode::Live { .. }) {
         ensure!(prefixed.is_some(), "say 'computer' before the command");
     }
-    let actions = if body == "open firefox and calculator" {
-        vec![Action::Open(App::Firefox), Action::Open(App::Calculator)]
-    } else {
-        let actions = body
-            .split(" and ")
-            .map(parse_clause)
-            .collect::<Result<Vec<_>>>()?;
-        ensure!(actions.len() <= 2, "at most two actions per request");
-        if let [a, b] = actions.as_slice() {
-            ensure!(
-                std::mem::discriminant(a) != std::mem::discriminant(b),
-                "give one command of each kind at a time"
-            );
-        }
-        actions
-    };
+    let actions = intent::plan(body)?;
     match mode {
         Mode::Preview => Ok(Decision::Preview(actions)),
         Mode::Live { apps } => {
             ensure!(
-                apps || !actions.iter().any(|a| matches!(a, Action::Open(_))),
+                apps || !actions.iter().any(|a| matches!(
+                    a,
+                    Action::Open(_) | Action::NewWindow(_) | Action::Window(..)
+                )),
                 "app launches disabled; opt in with --apps"
             );
             Ok(Decision::Execute(actions.into_iter().map(Permit).collect()))
@@ -250,6 +199,15 @@ pub enum WindowOp {
     Minimize,
 }
 pub struct WindowPermit(WindowOp, &'static str);
+impl Permit {
+    pub fn into_window(self) -> Result<WindowPermit> {
+        let Action::Window(op, app) = self.consume() else {
+            bail!("window permission required")
+        };
+        let path = crate::desktop::windows::executable(app)?;
+        Ok(WindowPermit(op, path))
+    }
+}
 impl WindowPermit {
     pub fn consume(self) -> (WindowOp, &'static str) {
         (self.0, self.1)

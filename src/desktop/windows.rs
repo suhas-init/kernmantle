@@ -125,7 +125,7 @@ impl Display {
             if !fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|p| p == exe) {
                 continue;
             }
-            ensure!(target.is_none(), "ambiguous calculator windows");
+            ensure!(target.is_none(), "ambiguous application windows");
             ensure!(
                 self.property(w, "_NET_WM_WINDOW_TYPE", AtomEnum::ATOM)?
                     == [self.atom("_NET_WM_WINDOW_TYPE_NORMAL")?],
@@ -151,8 +151,23 @@ impl Display {
     fn apply(&self, permit: WindowPermit) -> Result<String> {
         self.supported()?;
         let (op, path) = permit.consume();
-        let exe = Path::new(path);
-        let target = self.target(exe)?;
+        let canonical = fs::canonicalize(path)?;
+        let exe = canonical.as_path();
+        let mut attempts = 0;
+        let target = loop {
+            ensure!(!cancelled(), "cancelled");
+            match self.target(exe) {
+                Err(e)
+                    if e.to_string() == "no approved application window"
+                        && op != List
+                        && attempts < 18 =>
+                {
+                    attempts += 1;
+                    thread::sleep(Duration::from_millis(75));
+                }
+                result => break result?,
+            }
+        };
         let w = target.0;
         let (active, hidden, h, v) = self.state(w)?;
         if op == List {
@@ -246,6 +261,34 @@ pub(super) fn x11_only() -> Result<()> {
     );
     Ok(())
 }
+pub fn executable(app: crate::kern::App) -> Result<&'static str> {
+    use crate::kern::App;
+    let path = crate::mantle::app_path(app).context("application not installed or ambiguous")?;
+    ensure!(
+        !matches!(app, App::Office | App::Writer | App::Calc | App::Impress),
+        "shared Office process cannot verify this window"
+    );
+    Ok(match app {
+        App::Firefox if path.ends_with("-esr") => "/usr/lib/firefox-esr/firefox-esr",
+        App::Chromium => "/usr/lib/chromium/chromium",
+        App::Chrome => "/opt/google/chrome/chrome",
+        App::Code => "/usr/share/code/code",
+        _ => path,
+    })
+}
+
+pub fn preflight(app: crate::kern::App) -> Result<()> {
+    x11_only()?;
+    executable(app)?;
+    with_display(|d| {
+        ensure!(
+            !d.c.query_extension(b"XWAYLAND")?.reply()?.present,
+            Unsupported
+        );
+        d.supported()
+    })
+}
+
 pub fn execute(permit: WindowPermit) -> Result<String> {
     x11_only()?;
     with_display(|d| {

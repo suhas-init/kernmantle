@@ -1,3 +1,4 @@
+pub mod app_registry;
 pub mod apps;
 mod bus;
 pub mod calculator;
