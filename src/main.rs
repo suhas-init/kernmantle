@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 mod desktop;
+mod dictation;
 mod intent;
 mod kern;
 mod mantle;
@@ -36,6 +37,8 @@ const HELP: &str = "Kernmantle · offline English voice control for Linux
   km calculate --apps --apply --confirm-two-plus-two    Enter 2+2 on a blank display
   km status KEY                            battery memory disk cpu uptime volume network
   km wav FILE [--show-text]                Preview one mono PCM16 16 kHz WAV
+  km dictate [--preview | --apply --app mousepad] [--once] [--plain] [--show-text]
+  km listen --apply --write [--apps]       Allow voice dictation and editing in Mousepad
   km listen [--once] [--show-text]         Preview microphone commands
   km listen --apply [--apps] [--web [--search]] [--speak]     Enable live actions (also accepts --once)
   km browser --apply --web OP              Firefox new/next/previous/back/forward/reload/zoom-in/zoom-out/zoom-reset
@@ -58,6 +61,7 @@ Use one or two different types of action, or “open Firefox and calculator”.
   Apps      list available applications · focus mousepad · open calculator and maximize it
   Firefox   visit GitHub · previous tab · switch to the second tab · scroll down two pages
             --web permits Firefox control. --search also requires toolbar confirmation.
+  Writing   start dictation · type hello world · pause/resume/stop dictation · undo that
   Stop      stop listening · cancel · stop (no prefix required)
 
 Apps require --apps. Wait for the next Listening prompt before speaking again.";
@@ -353,6 +357,8 @@ fn main() -> Result<()> {
         "apps" if rest.is_empty() || rest == ["--json"] => desktop::apps::list(!rest.is_empty()),
         "status" if rest.len() == 1 => println!("{}", mantle::status(&rest[0])?),
         "demo" if rest.is_empty() => demo()?,
+        "dictate" => dictation::run(rest, true)?,
+        "listen" if rest.iter().any(|a| a == "--write") => dictation::run(rest, false)?,
         "listen" if rest.iter().any(|s| s == "--ui") => {
             if let Err(err) = listen(rest) {
                 ui::failure(&err);

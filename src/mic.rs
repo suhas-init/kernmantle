@@ -35,6 +35,7 @@ enum State {
 
 #[derive(Default)]
 struct Gate {
+    prose: bool,
     frames: usize,
     quiet: usize,
     candidate: bool,
@@ -85,11 +86,11 @@ impl Gate {
         };
         let quiet = rms < (self.floor * 1.5).clamp(0.001, 0.012);
         self.quiet = if quiet { self.quiet + 1 } else { 0 };
-        if self.frames >= MAX {
+        if self.frames >= if self.prose { 2 * MAX } else { MAX } {
             State::Overlong
         } else if self.frames == 1 {
             State::Start
-        } else if self.quiet >= END {
+        } else if self.quiet >= if self.prose { 20 } else { END } {
             State::End
         } else {
             State::Audio
@@ -164,7 +165,7 @@ impl Capture {
             let stop = &abort;
             let worker = scope.spawn(move || {
                 let stream = engine.stream();
-                let mut replay = Some(Vec::new());
+                let mut replay = (!engine.prose()).then(Vec::new);
                 for frame in rx {
                     if stop.load(Ordering::Acquire) || cancelled() || Instant::now() >= deadline {
                         break;
@@ -186,7 +187,7 @@ impl Capture {
                 }
                 (stream, replay)
             });
-            let turn = self.collect(deadline, &tx);
+            let turn = self.collect(deadline, &tx, engine.prose());
             self.accepting.store(false, Ordering::Release);
             if !matches!(turn, Ok(Some(_))) {
                 abort.store(true, Ordering::Release);
@@ -226,6 +227,7 @@ impl Capture {
         &mut self,
         deadline: Instant,
         tx: &std::sync::mpsc::SyncSender<[f32; FRAME]>,
+        prose: bool,
     ) -> Result<Option<(Instant, usize)>> {
         let send = |frame| {
             tx.try_send(frame)
@@ -235,7 +237,10 @@ impl Capture {
         let resume = Instant::now();
         self.accepting.store(true, Ordering::Release);
         let mut pre = VecDeque::with_capacity(PREROLL + 1);
-        let mut gate = Gate::default();
+        let mut gate = Gate {
+            prose,
+            ..Default::default()
+        };
         let mut last = Instant::now();
         let mut ready = false;
         let mut startup = None;
@@ -273,7 +278,11 @@ impl Capture {
                 self.synchronized = true;
             }
             if !ready {
-                eprintln!("Listening · say “computer” then a command, or “stop listening”");
+                if prose {
+                    eprintln!("Listening · dictation controls enabled · Ctrl+C to stop");
+                } else {
+                    eprintln!("Listening · say “computer” then a command, or “stop listening”");
+                }
                 ready = true;
             }
             match gate.tick(&samples) {

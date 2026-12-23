@@ -72,7 +72,7 @@ pub fn verify(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-pub struct Engine(OnlineRecognizer);
+pub struct Engine(OnlineRecognizer, bool);
 
 impl Engine {
     pub fn load() -> Result<Self> {
@@ -80,6 +80,14 @@ impl Engine {
     }
 
     pub fn with_browser(web: bool) -> Result<Self> {
+        Self::profile(web, false)
+    }
+
+    pub fn prose(&self) -> bool {
+        self.1
+    }
+
+    pub fn profile(web: bool, prose: bool) -> Result<Self> {
         let dir = model_dir();
         verify(&dir)?;
         let path = |i: usize| dir.join(FILES[i].0).into_os_string().into_string().ok();
@@ -95,8 +103,8 @@ impl Engine {
         let mut cfg = OnlineRecognizerConfig {
             decoding_method: Some("modified_beam_search".into()),
             max_active_paths: 8,
-            hotwords_buf: Some(hints),
-            hotwords_score: 4.0,
+            hotwords_buf: (!prose).then_some(hints),
+            hotwords_score: if prose { 0.0 } else { 4.0 },
             ..Default::default()
         };
         // The pinned encoder identifies itself as zipformer2. Avoid a second ONNX session for auto-detection.
@@ -109,6 +117,7 @@ impl Engine {
         cfg.model_config.bpe_vocab = path(4);
         Ok(Self(
             OnlineRecognizer::create(&cfg).context("could not initialize local speech model")?,
+            prose,
         ))
     }
 
