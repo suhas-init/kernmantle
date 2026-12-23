@@ -27,6 +27,7 @@ pub enum Media {
 pub enum Action {
     Browser(Op),
     Transfer(crate::desktop::browser::Page),
+    Inspect(crate::desktop::controls::View),
     Open(App),
     NewWindow(App),
     Window(WindowOp, App),
@@ -52,6 +53,7 @@ impl Action {
     }
     pub fn label(self) -> &'static str {
         match self {
+            Self::Inspect(_) => "inspect the focused GTK application",
             Self::Transfer(_) => "review a Firefox excerpt for Mousepad",
             Self::Browser(op) => op.label(),
             Self::Open(a) => a.label(),
@@ -191,7 +193,10 @@ pub fn decide(text: &str, mode: Mode) -> Result<Decision> {
             ensure!(
                 apps || !actions.iter().any(|a| matches!(
                     a,
-                    Action::Open(_) | Action::NewWindow(_) | Action::Window(..)
+                    Action::Open(_)
+                        | Action::NewWindow(_)
+                        | Action::Window(..)
+                        | Action::Inspect(_)
                 )),
                 "app launches disabled; opt in with --apps"
             );

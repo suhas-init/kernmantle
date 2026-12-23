@@ -354,7 +354,7 @@ fn preflight(action: Action) -> Result<()> {
             }
             crate::desktop::browser::preflight()?;
         }
-        Action::Apps => {}
+        Action::Apps | Action::Inspect(_) => {}
         Action::Window(_, a) => crate::desktop::windows::preflight(a)?,
         Action::Open(a) | Action::NewWindow(a) => {
             if matches!(action, Action::NewWindow(_)) {
@@ -488,6 +488,7 @@ fn execute(permit: Permit) -> Result<String> {
             crate::desktop::browser::execute(op)
         }
         Action::Window(..) => unreachable!(),
+        Action::Inspect(view) => crate::desktop::controls::inspect(view),
         Action::Apps => Ok(crate::desktop::apps::available()),
         Action::Open(app) => launch(app, app.args()),
         Action::NewWindow(app) => launch(app, new_window(app)?),

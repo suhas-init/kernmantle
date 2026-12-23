@@ -301,25 +301,14 @@ impl Session {
             Turn::Command => {
                 self.editor = None;
                 self.history = History::default();
-                if crate::intent::normalize(text).is_ok_and(|s| {
-                    s.strip_prefix("computer ")
-                        .and_then(|body| crate::transfer::source(crate::intent::polite(body)))
-                        .is_some()
-                }) {
-                    let kern::Decision::Execute(mut plan) = kern::decide(text, self.mode)? else {
-                        bail!("live transfer required")
-                    };
-                    println!(
-                        "{}",
-                        crate::transfer::run(plan.remove(0), self.grant.as_ref())?
-                    );
-                } else if crate::respond_in(
+                if crate::respond_in(
                     text,
                     self.mode,
                     false,
                     false,
                     false,
                     Some(&mut self.recent),
+                    self.grant.as_ref(),
                 )? {
                     self.state = State::Stopped;
                 }
@@ -539,6 +528,12 @@ pub(crate) fn isolated_workflow() -> Result<()> {
         "missing app grant"
     );
     s.mode = Mode::Live { apps: true };
+    use crate::desktop::controls::{inspect, View};
+    ensure!(inspect(View::Menus)?.contains("File"), "no verified menu");
+    ensure!(
+        inspect(View::Focus)?.contains("editable document"),
+        "unverified focus"
+    );
     s.turn("computer focus mousepad and type apples and oranges")?;
     ensure!(
         s.history.current.text == "apples and oranges",

@@ -159,6 +159,9 @@ fn clause(text: &str, previous: Option<Action>) -> Result<Action> {
 }
 
 pub fn plan(body: &str) -> Result<Vec<Action>> {
+    if let Some(view) = crate::desktop::controls::View::parse(body) {
+        return Ok(vec![Action::Inspect(view)]);
+    }
     if let Some(source) = crate::transfer::source(body) {
         return Ok(vec![Action::Transfer(source)]);
     }

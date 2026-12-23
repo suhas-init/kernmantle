@@ -123,7 +123,7 @@ fn doctor() -> Result<()> {
 }
 
 fn respond(text: &str, mode: Mode, speak: bool, show: bool, gui: bool) -> Result<bool> {
-    respond_in(text, mode, speak, show, gui, None)
+    respond_in(text, mode, speak, show, gui, None, None)
 }
 fn respond_in(
     text: &str,
@@ -132,6 +132,7 @@ fn respond_in(
     show: bool,
     gui: bool,
     mut recent: Option<&mut context::Recent>,
+    grant: Option<&kern::TextGrant>,
 ) -> Result<bool> {
     ensure!(!text.is_empty(), "no speech recognized");
     if show {
@@ -188,6 +189,13 @@ fn respond_in(
                 [only] => Some(only.action()),
                 _ => None,
             };
+            if matches!(single, Some(Action::Transfer(_))) && grant.is_some() {
+                println!(
+                    "{}",
+                    transfer::run(permits.into_iter().next().unwrap(), grant)?
+                );
+                return Ok(false);
+            }
             let result = mantle::plan(permits);
             let replies = result.completed;
             for reply in &replies {
@@ -345,6 +353,7 @@ fn session(args: &[String]) -> Result<()> {
             has("--show-text"),
             gui,
             (!once && has("--apps")).then_some(&mut recent),
+            None,
         ) {
             Ok(true) => break,
             Ok(false) => {}
@@ -418,7 +427,13 @@ fn main() -> Result<()> {
             }
         }
         "dictate" => dictation::run(rest, true)?,
-        "listen" if rest.iter().any(|a| a == "--write") => dictation::run(rest, false)?,
+        "listen" if rest.iter().any(|a| a == "--write") => {
+            let result = dictation::run(rest, false);
+            if cancelled() && rest.iter().any(|a| a == "--web") {
+                desktop::browser::dismiss();
+            }
+            result?;
+        }
         "listen" if rest.iter().any(|s| s == "--ui") => {
             if let Err(err) = listen(rest) {
                 ui::failure(&err);
