@@ -19,6 +19,15 @@ default. There is no account, background service or cloud speech API.
 **Beta · Debian 13 · x86-64** — Recognition can miss or mishear commands.
 Start with preview and keep a manual stop within reach.
 
+## Download for Debian 13
+
+[**Download the desktop beta · amd64 (.deb, 67 MiB)**](https://github.com/suhas-init/kernmantle/raw/refs/heads/artifacts/beta-0.2.0-1/kernmantle_0.2.0~beta.1%2Bdesktop1_amd64.deb) · [SHA-256 checksum](https://github.com/suhas-init/kernmantle/blob/artifacts/beta-0.2.0-1/kernmantle_0.2.0~beta.1%2Bdesktop1_amd64.deb.sha256) · [Browse files](https://github.com/suhas-init/kernmantle/tree/artifacts/beta-0.2.0-1)
+
+The unsigned package includes the desktop app, CLI and offline English model.
+[Verify and install it](docs/INSTALL.md#install-a-local-package) before opening
+Kernmantle from the applications menu. Prefer to build it yourself?
+[Build from source](docs/INSTALL.md#build-from-source).
+
 ## Try it without a microphone
 
 After [installing the desktop package or building from source](docs/INSTALL.md),

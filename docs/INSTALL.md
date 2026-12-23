@@ -7,19 +7,25 @@ package name. Install one variant at a time.
 
 ## Install a local package
 
-Obtain the package and its matching `.sha256` file from a trusted build.
-Run these commands in the download directory. A checksum detects corruption.
-These beta packages are unsigned, so verify the source separately.
+Download the [desktop installer](https://github.com/suhas-init/kernmantle/raw/refs/heads/artifacts/beta-0.2.0-1/kernmantle_0.2.0~beta.1%2Bdesktop1_amd64.deb)
+and open a terminal in the download folder. You can also [browse both files](https://github.com/suhas-init/kernmantle/tree/artifacts/beta-0.2.0-1)
+and select **Download raw file**. The commands below check the desktop build
+against its expected SHA-256 before installing. Stop if the check fails.
+The package is unsigned. A checksum detects corruption but cannot establish
+the publisher's identity.
 
 ```sh
 file=kernmantle_0.2.0~beta.1+desktop1_amd64.deb
-sha256sum -c "$file.sha256" && sudo apt install "./$file"
+printf '%s  %s\n' 'a646efb0ef9aa8573af65007a2e35c8f0d475dc59a2119b78eab3a146a139def' "$file" | sha256sum -c - && sudo apt install "./$file"
 km demo
 km doctor
 km gui
 ```
 
-For CLI only use `file=kernmantle_0.2.0~beta.1_amd64.deb` and omit `km gui`.
+For a CLI-only build, follow the [source instructions](#build-from-source)
+and run `./scripts/package`. Use the checksum generated alongside that package
+instead of the desktop digest above.
+
 No service, autostart entry or privileged installation script runs on
 Kernmantle's behalf. Run the program as your desktop user.
 
