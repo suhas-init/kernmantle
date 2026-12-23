@@ -306,6 +306,38 @@ pub fn execute(permit: WindowPermit) -> Result<String> {
         }
     })
 }
+pub(super) fn focused_editor() -> Result<(Window, u32)> {
+    x11_only()?;
+    with_display(|d| {
+        ensure!(
+            !d.c.query_extension(b"XWAYLAND")?.reply()?.present,
+            Unsupported
+        );
+        d.supported()?;
+        let id = d.target(Path::new("/usr/bin/mousepad"))?;
+        let (active, hidden, ..) = d.state(id.0)?;
+        // GTK may use a focus proxy child. Verify its server-side owner too.
+        let focus = d.c.get_input_focus()?.reply()?.focus;
+        let proxy = focus > 1
+            && d.c.query_tree(focus)?.reply()?.parent == id.0
+            && d.c
+                .res_query_client_ids(&[ClientIdSpec {
+                    client: focus,
+                    mask: ClientIdMask::LOCAL_CLIENT_PID,
+                }])?
+                .reply()?
+                .ids
+                .first()
+                .and_then(|i| i.value.first())
+                == Some(&id.1);
+        ensure!(
+            active && !hidden && (focus == id.0 || proxy),
+            "focus Mousepad"
+        );
+        Ok(id)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

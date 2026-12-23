@@ -1,0 +1,217 @@
+//! Mousepad's GTK3 document view only. AT-SPI offsets count Unicode scalars.
+//! No fallback to keyboard events or clipboard access.
+use super::{
+    accessible::{call, find, Child, Target, ACCESS, ROOT},
+    bus, windows,
+};
+use crate::{
+    cancelled,
+    kern::{TextGrant, TextPermit},
+};
+use anyhow::{ensure, Context, Result};
+use sha2::{Digest, Sha256};
+use std::path::Path;
+use zbus::zvariant::OwnedValue;
+
+const TEXT: &str = "org.a11y.atspi.Text";
+const EDIT: &str = "org.a11y.atspi.EditableText";
+const PROPS: &str = "org.freedesktop.DBus.Properties";
+
+#[derive(PartialEq)]
+struct Identity {
+    window: (u32, u32),
+    owner: String,
+    path: String,
+}
+pub struct Editor {
+    id: Identity,
+    prefix: [u8; 32],
+    start: i32,
+}
+
+// EDITABLE, ENABLED, FOCUSABLE, FOCUSED, MULTI_LINE, SENSITIVE, SHOWING,
+// VISIBLE. Reject defunct, single-line, stale and read-only controls.
+fn eligible(role: u32, states: &[u32]) -> bool {
+    const NEED: u32 = 1 << 7 | 1 << 8 | 1 << 11 | 1 << 12 | 1 << 17 | 1 << 24 | 1 << 25 | 1 << 30;
+    matches!(states,[lo,hi,..] if role==61 && lo&NEED==NEED && lo&(1<<6|1<<26|1<<27)==0 && hi&(1<<11)==0)
+}
+
+async fn document(t: &Target<'_>) -> Result<String> {
+    ensure!(t.role(ROOT).await? == 75, "invalid application");
+    let mut path = ROOT.to_owned();
+    // Frame > filler > notebook > sole page > scroll pane > text.
+    for role in [23, 20, 38, 37, 49, 61] {
+        let children = call!(t, path.as_str(), ACCESS, "GetChildren", &(), Vec<Child>);
+        ensure!(
+            children.len() <= 16 && (!matches!(role, 23 | 37) || children.len() == 1),
+            "use one Mousepad window and one tab"
+        );
+        let mut next = None;
+        for (owner, child) in children {
+            ensure!(owner == t.name, "foreign control");
+            if t.role(child.as_str()).await? == role {
+                ensure!(next.is_none(), "ambiguous editor");
+                next = Some(child.to_string());
+            }
+        }
+        path = next.context("unsupported Mousepad layout")?;
+    }
+    Ok(path)
+}
+
+async fn number(t: &Target<'_>, p: &str, key: &str) -> Result<i32> {
+    Ok(call!(t, p, PROPS, "Get", &(TEXT, key), OwnedValue).try_into()?)
+}
+
+async fn snapshot(t: &Target<'_>) -> Result<(Identity, String)> {
+    let path = document(t).await?;
+    let p = path.as_str();
+    let count = number(t, p, "CharacterCount").await?;
+    ensure!((0..=12000).contains(&count), "document too large");
+    let states = call!(t, p, ACCESS, "GetState", &(), Vec<u32>);
+    ensure!(
+        eligible(t.role(p).await?, &states),
+        "focus the editable Mousepad document"
+    );
+    let value = call!(t, p, TEXT, "GetText", &(0i32, count), String);
+    ensure!(
+        value.chars().count() == count as usize,
+        "incomplete document read"
+    );
+    ensure!(
+        number(t, p, "CaretOffset").await? == count
+            && call!(t, p, TEXT, "GetNSelections", &(), i32) == 0,
+        "clear selection and move to document end"
+    );
+    let window = windows::focused_editor()?;
+    ensure!(t.pid == window.1, "editor identity mismatch");
+    Ok((
+        Identity {
+            window,
+            owner: t.name.clone(),
+            path,
+        },
+        value,
+    ))
+}
+
+impl Editor {
+    pub fn bind(_grant: &TextGrant) -> Result<Self> {
+        windows::focused_editor()?;
+        bus::bounded(1500, async {
+            let a = bus::a11y(&bus::session().await?).await?;
+            let t = find(&a, Path::new("/usr/bin/mousepad")).await?;
+            let (id, doc) = snapshot(&t).await?;
+            Ok(Self {
+                id,
+                prefix: Sha256::digest(doc.as_bytes()).into(),
+                start: doc.chars().count() as i32,
+            })
+        })
+    }
+
+    async fn verify(&self, t: &Target<'_>, expected: &str) -> Result<()> {
+        let (id, doc) = snapshot(t).await?;
+        ensure!(self.id == id, "editor or tab changed");
+        let prefix = doc
+            .strip_suffix(expected)
+            .context("dictated range changed")?;
+        ensure!(
+            Sha256::digest(prefix.as_bytes())[..] == self.prefix,
+            "document changed"
+        );
+        Ok(())
+    }
+
+    pub fn apply(&mut self, permit: TextPermit<'_>) -> Result<()> {
+        let (old, new) = permit.consume();
+        ensure!(
+            self.start + new.chars().count() as i32 <= 12000,
+            "document too large"
+        );
+        ensure!(
+            windows::focused_editor()? == self.id.window,
+            "focus changed"
+        );
+        bus::bounded(2400, async {
+            let a = bus::a11y(&bus::session().await?).await?;
+            let t = find(&a, Path::new("/usr/bin/mousepad")).await?;
+            ensure!(
+                t.name == self.id.owner && t.pid == self.id.window.1,
+                "editor restarted"
+            );
+            let p = self.id.path.as_str();
+            let common = old
+                .chars()
+                .zip(new.chars())
+                .take_while(|(a, b)| a == b)
+                .count();
+            let offset = self.start + common as i32;
+            let split = new.char_indices().nth(common).map_or(new.len(), |(i, _)| i);
+            let (same, insert) = new.split_at(split);
+            self.verify(&t, old).await?;
+            if old != same {
+                let end = self.start + old.chars().count() as i32;
+                ensure!(
+                    call!(t, p, EDIT, "DeleteText", &(offset, end), bool),
+                    "deletion refused"
+                );
+                self.verify(&t, same).await.context("deletion unverified")?;
+            }
+            if !insert.is_empty() {
+                ensure!(
+                    call!(
+                        t,
+                        p,
+                        EDIT,
+                        "InsertText",
+                        &(offset, insert, insert.len() as i32),
+                        bool
+                    ),
+                    "insertion refused"
+                );
+                self.verify(&t, new).await.context("insertion unverified")?;
+            }
+            Ok(())
+        })
+        .context("edit stopped; inspect Mousepad before retrying")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reject_sensitive() {
+        let ok = 0x43023880 | 1 << 8;
+        assert!(eligible(61, &[ok, 0]));
+        for role in [40, 60, 79] {
+            assert!(!eligible(role, &[ok, 0]));
+        }
+        for bit in [7, 8, 12, 17, 24, 25, 30] {
+            assert!(!eligible(61, &[ok & !(1 << bit), 0]));
+        }
+        assert!(!eligible(61, &[ok, 1 << 11]));
+    }
+
+    #[test]
+    #[ignore = "private Xvfb with disposable blank Mousepad only"]
+    fn isolated_text() -> Result<()> {
+        ensure!(
+            std::env::var("KM_PRIVATE_TEST").as_deref() == Ok("xvfb"),
+            "private desktop required"
+        );
+        let g = crate::kern::text_grant("mousepad", true)?;
+        let mut editor = Editor::bind(&g)?;
+        ensure!(editor.start == 0, "blank document required");
+        for (old, new) in [
+            ("", "héllo 🌍"),
+            ("héllo 🌍", "héllo Debian"),
+            ("héllo Debian", "héllo 🌍"),
+        ] {
+            crate::mantle::edit(&mut editor, g.edit(old, new)?)?;
+        }
+        assert!(crate::mantle::edit(&mut editor, g.edit("different", "")?).is_err());
+        Ok(())
+    }
+}

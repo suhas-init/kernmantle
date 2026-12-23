@@ -475,6 +475,13 @@ fn execute(permit: Permit) -> Result<String> {
     }
 }
 
+pub fn edit(
+    target: &mut crate::desktop::text::Editor,
+    permit: crate::kern::TextPermit<'_>,
+) -> Result<()> {
+    target.apply(permit)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

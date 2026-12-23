@@ -1,21 +1,19 @@
 //! Narrow AT-SPI2 driver for MATE Calculator basic mode. Only addresses
 //! unique bus names. No clipboard, generic text reader or input synthesis.
-use super::bus;
+use super::{
+    accessible::{call, find, Child, Target, ACCESS, ROOT},
+    bus,
+};
 use crate::{cancelled, kern::CalculatorPermit};
 use anyhow::{bail, ensure, Context, Result};
+#[cfg(test)]
+use std::fs;
 use std::{
     collections::{BTreeMap, HashSet},
-    fs,
     path::Path,
     time::Duration,
 };
-use zbus::{
-    zvariant::{OwnedObjectPath, OwnedValue},
-    Connection,
-};
-
-const ROOT: &str = "/org/a11y/atspi/accessible/root";
-const ACCESS: &str = "org.a11y.atspi.Accessible";
+use zbus::zvariant::OwnedValue;
 const ACTION: &str = "org.a11y.atspi.Action";
 const TEXT: &str = "org.a11y.atspi.Text";
 const PROPS: &str = "org.freedesktop.DBus.Properties";
@@ -24,74 +22,11 @@ const FRAME: u32 = 23;
 const EDITBAR: u32 = 77;
 const APPLICATION: u32 = 75;
 const KEYS: [&str; 3] = ["2", "add", "result"];
-type Child = (String, OwnedObjectPath);
-
-struct Target<'a> {
-    bus: &'a Connection,
-    name: String,
-    pid: u32,
-}
 #[derive(Debug, PartialEq)]
 struct Layout {
     frame: String,
     display: String,
     buttons: BTreeMap<String, String>,
-}
-
-macro_rules! call {
-    ($t:expr,$path:expr,$iface:expr,$method:literal,$args:expr,$ty:ty) => {{
-        ensure!(!cancelled(), "cancelled");
-        let msg = $t
-            .bus
-            .call_method(Some($t.name.as_str()), $path, Some($iface), $method, $args)
-            .await
-            .map_err(|_| {
-                anyhow::anyhow!(concat!(
-                    "AT-SPI ",
-                    $method,
-                    " failed (stale object, denied or timeout)"
-                ))
-            })?;
-        bus::checked(msg)?
-            .body()
-            .deserialize::<$ty>()
-            .context("invalid AT-SPI reply")?
-    }};
-}
-async fn find<'a>(c: &'a Connection, executable: &Path) -> Result<Target<'a>> {
-    let registry = Target {
-        bus: c,
-        name: bus::owner(c, "org.a11y.atspi.Registry")
-            .await
-            .context("AT-SPI registry inactive")?,
-        pid: 0,
-    };
-    let apps = call!(registry, ROOT, ACCESS, "GetChildren", &(), Vec<Child>);
-    ensure!(apps.len() <= 64, "too many accessible applications");
-    let mut found = None;
-    for (name, path) in apps {
-        ensure!(
-            name.starts_with(':') && path.as_str() == ROOT,
-            "unexpected accessibility identity"
-        );
-        let pid: u32 = c
-            .call_method(
-                Some("org.freedesktop.DBus"),
-                "/org/freedesktop/DBus",
-                Some("org.freedesktop.DBus"),
-                "GetConnectionUnixProcessID",
-                &name,
-            )
-            .await
-            .context("stale accessibility owner")?
-            .body()
-            .deserialize()?;
-        if fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|p| p == executable) {
-            ensure!(found.is_none(), "ambiguous calculator instances");
-            found = Some(Target { bus: c, name, pid });
-        }
-    }
-    found.context("no accessible MATE Calculator")
 }
 
 fn ready(bits: u32) -> Result<()> {
@@ -104,13 +39,6 @@ fn ready(bits: u32) -> Result<()> {
     Ok(())
 }
 impl Target<'_> {
-    async fn role(&self, p: &str) -> Result<u32> {
-        Ok(call!(self, p, ACCESS, "GetRole", &(), u32))
-    }
-    async fn states(&self, p: &str) -> Result<u32> {
-        let states = call!(self, p, ACCESS, "GetState", &(), Vec<u32>);
-        states.first().copied().context("missing states")
-    }
     async fn key(&self, p: &str) -> Result<String> {
         ensure!(self.role(p).await? == BUTTON, "stale button");
         let v = call!(self, p, PROPS, "Get", &(ACCESS, "Name"), OwnedValue);

@@ -285,6 +285,33 @@ pub fn window(args: &[String]) -> Result<WindowPermit> {
     };
     Ok(WindowPermit(op, path))
 }
+
+// Text never becomes an Action or an executable argument.
+pub struct TextGrant(());
+pub struct TextPermit<'a>(&'a str, &'a str);
+pub fn text_grant(app: &str, apply: bool) -> Result<TextGrant> {
+    ensure!(
+        apply && app == "mousepad",
+        "writing requires --apply and explicit Mousepad permission"
+    );
+    Ok(TextGrant(()))
+}
+impl TextGrant {
+    pub fn edit<'a>(&self, old: &'a str, new: &'a str) -> Result<TextPermit<'a>> {
+        ensure!(!crate::cancelled(), "cancelled");
+        ensure!(
+            new.len() <= 8192 && !new.chars().any(|c| c.is_control() && c != '\n'),
+            "invalid or oversized dictation"
+        );
+        Ok(TextPermit(old, new))
+    }
+}
+impl<'a> TextPermit<'a> {
+    pub fn consume(self) -> (&'a str, &'a str) {
+        (self.0, self.1)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
