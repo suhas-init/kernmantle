@@ -64,6 +64,9 @@ pub fn polite(mut s: &str) -> &str {
             s = rest;
         }
     }
+    if s.starts_with("search ") || s.starts_with("find ") {
+        return s;
+    }
     for end in [" please", " for me"] {
         if let Some(rest) = s.strip_suffix(end) {
             s = rest;

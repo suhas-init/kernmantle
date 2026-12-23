@@ -136,11 +136,42 @@ impl Op {
 }
 
 pub fn preflight() -> Result<()> {
-    host::connect().map(drop)
+    host::request(json!({"op":"probe","arg":null}), false)
+}
+
+pub fn connected() -> bool {
+    host::connect().is_ok()
+}
+pub fn installed() -> Result<()> {
+    host::installed()
+}
+
+pub fn wait_ready() -> Result<()> {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    loop {
+        ensure!(!crate::cancelled(), "cancelled");
+        if connected() {
+            return Ok(());
+        }
+        ensure!(std::time::Instant::now() < end, "Firefox bridge not ready");
+        std::thread::sleep(std::time::Duration::from_millis(80));
+    }
+}
+
+pub fn focus() -> Result<String> {
+    host::request(json!({"op":"focus","arg":null}), false)?;
+    Ok("Verified Firefox focus.".into())
 }
 
 pub fn execute(op: Op) -> Result<String> {
     ensure!(op.external_app().is_none(), "expected Firefox");
     host::request(op.message(), op.confirmation())?;
-    Ok(format!("Firefox verified · {}", op.label()))
+    Ok(match op {
+        Op::Visit(..) | Op::Search(_) => "Firefox opened a tab. Page load not verified.".into(),
+        Op::Back | Op::Forward | Op::Reload => {
+            format!("Firefox accepted {}. Check the page.", op.label())
+        }
+        Op::Close => "Firefox tab closed.".into(),
+        _ => format!("Firefox verified · {}", op.label()),
+    })
 }

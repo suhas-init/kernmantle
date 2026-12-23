@@ -168,6 +168,19 @@ pub fn list(machine: bool) {
     }
 }
 
+pub fn available() -> String {
+    let names = mantle::APPS
+        .into_iter()
+        .filter(|a| mantle::app_path(*a).is_some())
+        .map(|a| a.label().trim_start_matches("open "))
+        .collect::<Vec<_>>();
+    if names.is_empty() {
+        "No approved applications installed.".into()
+    } else {
+        format!("Approved applications · {}", names.join(", "))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -195,18 +208,5 @@ mod tests {
         let resolution = start.elapsed() / n;
         eprintln!("mean parse {parse:?}, mean fixed lookup {resolution:?}");
         assert!(decide("computer open unknown", Mode::Live { apps: true }).is_err());
-    }
-}
-
-pub fn available() -> String {
-    let names = mantle::APPS
-        .into_iter()
-        .filter(|a| mantle::app_path(*a).is_some())
-        .map(|a| a.label().trim_start_matches("open "))
-        .collect::<Vec<_>>();
-    if names.is_empty() {
-        "No approved applications installed.".into()
-    } else {
-        format!("Approved applications · {}", names.join(", "))
     }
 }

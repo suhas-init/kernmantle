@@ -8,7 +8,7 @@ tabs.onActivated.addListener(changed);
 tabs.onRemoved.addListener(changed);
 tabs.onMoved.addListener(changed);
 tabs.onUpdated.addListener((id, info) => {
-  if (info.status === "loading" && id === pending?.tab.id) changed();
+  if (info.status === "loading" && id === pending?.tab?.id) changed();
 });
 windows.onCreated.addListener(changed);
 windows.onRemoved.addListener(changed);
@@ -26,7 +26,10 @@ function validate({op, arg}) {
   switch (op) {
     case "visit": {
       const url = new URL(arg);
-      if (url.protocol !== "https:" || url.username || url.password || url.port ||
+      if (typeof arg !== "string" || arg.length > 120 ||
+          !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(url.hostname) ||
+          arg.split("/").some(s => s === "." || s === "..") ||
+          url.protocol !== "https:" || url.username || url.password || url.port ||
           url.search || url.hash || !/^https:\/\/[a-z0-9.-]+(\/[a-zA-Z0-9._~/-]*)?$/.test(arg)) fail("invalid");
       break;
     }
@@ -38,7 +41,7 @@ function validate({op, arg}) {
           arg === 0 || Math.abs(arg) > 6)) fail("invalid");
       break;
     default:
-      if (!["new","next","previous","back","forward","reload","top","bottom",
+      if (!["probe","focus","new","next","previous","back","forward","reload","top","bottom",
         "zoomIn","zoomOut","zoomReset","close"].includes(op) || arg !== null) fail("invalid");
   }
 }
@@ -56,6 +59,11 @@ async function perform(job) {
   const {tab, list} = await confirmTarget(job);
   const id = tab.id;
   switch (op) {
+    case "probe": return;
+    case "focus":
+      await windows.update(tab.windowId,{focused:true});
+      if (!(await windows.get(tab.windowId)).focused) fail("changed");
+      break;
     case "visit": case "new": case "search": {
       const url = op === "visit" ? arg : op === "new" ? "about:blank" :
         "https://duckduckgo.com/?q=" + encodeURIComponent(arg);

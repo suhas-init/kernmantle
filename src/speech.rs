@@ -76,6 +76,10 @@ pub struct Engine(OnlineRecognizer);
 
 impl Engine {
     pub fn load() -> Result<Self> {
+        Self::with_browser(false)
+    }
+
+    pub fn with_browser(web: bool) -> Result<Self> {
         let dir = model_dir();
         verify(&dir)?;
         let path = |i: usize| dir.join(FILES[i].0).into_os_string().into_string().ok();
@@ -83,10 +87,15 @@ impl Engine {
         // Sherpa prunes token alternatives before adding contextual scores.
         // Keep enough paths for multi-token words like COMPUTER. Bias whole
         // phrases, including refusals, without constraining the transcript.
+        let mut hints = include_bytes!("vocabulary.txt").to_vec();
+        // Leave the default decoder and cancellation vocabulary unchanged.
+        if web {
+            hints.extend_from_slice(include_bytes!("speech/browser.txt"));
+        }
         let mut cfg = OnlineRecognizerConfig {
             decoding_method: Some("modified_beam_search".into()),
             max_active_paths: 8,
-            hotwords_buf: Some(include_bytes!("vocabulary.txt").to_vec()),
+            hotwords_buf: Some(hints),
             hotwords_score: 4.0,
             ..Default::default()
         };

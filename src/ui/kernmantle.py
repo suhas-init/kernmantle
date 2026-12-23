@@ -175,7 +175,11 @@ class Assistant(Gtk.Window):
         settings = column(10)
         self.pages.add_named(settings, "settings")
         self.live = Gtk.CheckButton(label="Apply the next command")
-        self.apps = Gtk.CheckButton(label="Allow launching approved apps")
+        self.apps = Gtk.CheckButton(label="Allow approved apps and window controls")
+        self.web = Gtk.CheckButton(label="Allow browser control and approved websites")
+        self.search = Gtk.CheckButton(label="Allow web search after Firefox confirmation")
+        self.web.connect("toggled", self.permission)
+        self.search.connect("toggled", self.permission)
         self.live.connect("toggled", self.permission)
         self.apps.connect("toggled", self.permission)
         self.spoken = Gtk.CheckButton(label="Speak results of live commands")
@@ -184,8 +188,8 @@ class Assistant(Gtk.Window):
         row = Gtk.Box(spacing=10)
         row.add(button("Save preferences", self.persist))
         row.add(button("Restore defaults", self.reset))
-        for widget in (label("One command only", "mode"), self.live, self.apps,
-                       label("Live mode allows audio and media changes. Apps may use the network. Permissions reset after one turn.", "hint"),
+        for widget in (label("One command only", "mode"), self.live, self.apps, self.web, self.search,
+                       label("Live mode allows sound and media controls. Apps and websites may use the network. Confirm search and tab closure in the Firefox toolbar. Permissions reset after one turn.", "hint"),
                        Gtk.Separator(), label("Preferences", "mode"), self.spoken,
                        self.hints, self.notice, row):
             settings.pack_start(widget, False, False, 0)
@@ -197,6 +201,7 @@ class Assistant(Gtk.Window):
                 ("Information", "What time is it?  ·  What is the date?\nBattery  ·  Memory  ·  Disk  ·  CPU  ·  Uptime  ·  Network  ·  Volume"),
                 ("Audio and media", "Mute  ·  Unmute  ·  Volume up  ·  Volume down\nPlay music  ·  Pause music  ·  Next track"),
                 ("Apps with permission", "Open calculator  ·  Open files  ·  Open Firefox\nOnly installed, approved targets can launch."),
+                ("Firefox with permission", "Open GitHub  ·  Previous tab  ·  Scroll down two pages\nClick the extension button for page access or confirmation."),
                 ("End a turn", "Say “stop listening” or press Escape.")]:
             commands.add(label(heading, "mode"))
             commands.add(label(text))
@@ -228,9 +233,16 @@ class Assistant(Gtk.Window):
         live = self.live.get_active()
         if not live:
             self.apps.set_active(False)
+            self.web.set_active(False)
+        self.web.set_sensitive(live)
+        if not self.web.get_active():
+            self.search.set_active(False)
+        self.search.set_sensitive(live and self.web.get_active())
         self.apps.set_sensitive(live)
         if self.child is None:
-            self.mode.set_text(("LIVE  /  ONE TURN" + ("  +  APPS" if self.apps.get_active() else ""))
+            self.mode.set_text(("LIVE  /  ONE TURN" + ("  +  APPS" if self.apps.get_active() else "")
+                                + ("  +  WEB" if self.web.get_active() else "")
+                                + ("  +  SEARCH" if self.search.get_active() else ""))
                                if live else "PREVIEW  /  NO ACTIONS")
             self.listen.set_label("Listen live once" if live else "Listen in preview")
             if self.state.get_text() == "Ready" and self.detail.get_text().startswith(("Try a spoken", "Live mode")):
@@ -310,6 +322,10 @@ class Assistant(Gtk.Window):
             args.append("--apply")
             if self.apps.get_active():
                 args.append("--apps")
+            if self.web.get_active():
+                args.append("--web")
+                if self.search.get_active():
+                    args.append("--search")
             if self.can_speak and self.prefs["spoken_feedback"]:
                 args.append("--speak")
         self.state.set_text("Processing")

@@ -265,7 +265,12 @@ use crate::desktop::app_registry::{new_window, resolve_app};
 
 pub fn app_path(app: App) -> Option<&'static str> {
     resolve_app(app, |p| {
-        fs::metadata(Path::new(p)).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        fs::metadata(Path::new(p)).is_ok_and(|m| {
+            m.is_file()
+                && m.permissions().mode() & 0o111 != 0
+                && m.mode() & 0o022 == 0
+                && fs::metadata("/usr/bin").is_ok_and(|root| root.uid() == m.uid())
+        })
     })
 }
 
@@ -283,11 +288,12 @@ fn launch(app: App, args: &[&str]) -> Result<String> {
     );
     let expected = fs::metadata(path).context("application disappeared before launch")?;
     ensure!(
-        expected.mode() & 0o002 == 0,
+        expected.mode() & 0o022 == 0 && expected.uid() == fs::metadata("/usr/bin")?.uid(),
         "unsafe application permissions"
     );
     let mut child = Command::new(path)
         .args(args)
+        .env("PATH", "/usr/bin:/bin")
         .current_dir("/")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -373,7 +379,33 @@ pub fn status(key: &str) -> Result<String> {
 }
 
 pub fn plan(permits: Vec<Permit>) -> Outcome {
-    process(permits, preflight, execute, cancelled)
+    use crate::desktop::browser;
+    let starting = matches!(permits.as_slice(), [a,b] if a.action()==Action::Open(App::Firefox) && matches!(b.action(),Action::Browser(_)));
+    if !starting {
+        return process(permits, preflight, execute, cancelled);
+    }
+    // The two permissions were issued together. If already connected,
+    // verify and surface that window instead of creating a second target.
+    let attached = browser::connected();
+    process(
+        permits,
+        |action| match action {
+            Action::Browser(_) if !attached => browser::installed(),
+            _ => preflight(action),
+        },
+        |permit| match permit.action() {
+            Action::Open(App::Firefox) if attached => {
+                permit.consume();
+                browser::focus()
+            }
+            Action::Browser(_) => {
+                browser::wait_ready()?;
+                execute(permit)
+            }
+            _ => execute(permit),
+        },
+        cancelled,
+    )
 }
 
 fn process(
@@ -466,6 +498,12 @@ mod tests {
             Some("/usr/bin/thunar")
         );
         assert_eq!(resolve_app(App::FileManager, |_| true), None);
+        assert_eq!(resolve_app(App::Editor, |_| true), None);
+        assert_eq!(resolve_app(App::Calculator, |_| true), None);
+        assert_eq!(
+            resolve_app(App::Editor, |p| p.ends_with("/kate")),
+            Some("/usr/bin/kate")
+        );
     }
 
     #[test]

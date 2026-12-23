@@ -78,8 +78,18 @@ pub fn failure(err: &anyhow::Error) {
     let (state, detail) = if reason.contains("app launches disabled") {
         (
             "Permission required",
-            "App launches are off. Enable them for one live command in Settings.",
+            "App and window controls are off. Enable them for one live command in Settings.",
         )
+    } else if reason.contains("Firefox") && !reason.contains("web search disabled") {
+        ("Unsupported","Check the Firefox extension, toolbar permission and single non-private window. Verify the tab before retrying.")
+    } else if reason.contains("browser control disabled") || reason.contains("web search disabled")
+    {
+        (
+            "Permission required",
+            "Enable browser control and, for a search, web search in Settings.",
+        )
+    } else if reason.contains("X11") {
+        ("Unsupported","Window control requires a local X11 desktop, a supported window manager and one verified application window.")
     } else if reason.contains("before the command") {
         ("Error", "Say “computer” before the command.")
     } else if reason.contains("no desktop session") {

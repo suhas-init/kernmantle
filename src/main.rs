@@ -267,7 +267,7 @@ fn listen(args: &[String]) -> Result<()> {
         ui::event("Processing", "Loading the offline model…");
     }
     ctrlc::set_handler(|| STOP.store(true, Ordering::SeqCst))?;
-    let engine = Engine::load()?;
+    let engine = Engine::with_browser(has("--web"))?;
     let deadline = Instant::now() + Duration::from_secs(if once { 30 } else { 300 });
     eprintln!(
         "{} · Ctrl+C to stop",

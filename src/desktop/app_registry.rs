@@ -41,13 +41,20 @@ applications! {
     Mate, "mate calculator", [], ["/usr/bin/mate-calc"], [];
     Firefox, "firefox", ["fire fox", "browser", "web browser"], ["/usr/bin/firefox-esr", "/usr/bin/firefox"], [];
     Calculator, "calculator", [], ["/usr/bin/gnome-calculator", "/usr/bin/kcalc", "/usr/bin/galculator", "/usr/bin/mate-calc"], [];
+    GnomeCalculator, "gnome calculator", [], ["/usr/bin/gnome-calculator"], [];
+    Kcalc, "kcalc", ["k calc"], ["/usr/bin/kcalc"], [];
+    Galculator, "galculator", [], ["/usr/bin/galculator"], [];
+    GnomeTerminal, "gnome terminal", [], ["/usr/bin/gnome-terminal"], [];
+    Konsole, "konsole", [], ["/usr/bin/konsole"], [];
+    Xterm, "xterm", ["x term"], ["/usr/bin/xterm"], [];
+    XfceTerminal, "xfce terminal", [], ["/usr/bin/xfce4-terminal"], [];
     Terminal, "terminal", ["console"], ["/usr/bin/gnome-terminal", "/usr/bin/xfce4-terminal", "/usr/bin/konsole", "/usr/bin/xterm"], [];
     FileManager, "file manager", [], ["/usr/bin/nautilus", "/usr/bin/thunar", "/usr/bin/dolphin"], [];
     Editor, "text editor", ["editor", "notepad"], ["/usr/bin/gnome-text-editor", "/usr/bin/gedit", "/usr/bin/mousepad", "/usr/bin/kate"], [];
     Chrome, "google chrome", ["chrome"], ["/usr/bin/google-chrome-stable", "/usr/bin/google-chrome"], [];
     Brave, "brave", ["brave browser"], ["/usr/bin/brave-browser", "/usr/bin/brave"], [];
     Writer, "libreoffice writer", ["writer", "libre office writer"], ["/usr/bin/libreoffice"], ["--writer"];
-    Calc, "libreoffice calc", ["libre office calc"], ["/usr/bin/libreoffice"], ["--calc"];
+    Calc, "libreoffice calc", ["libre office calc", "calc"], ["/usr/bin/libreoffice"], ["--calc"];
     Impress, "libreoffice impress", ["impress", "libre office impress"], ["/usr/bin/libreoffice"], ["--impress"];
     Mousepad, "mousepad", ["mouse pad"], ["/usr/bin/mousepad"], [];
     GnomeEditor, "gnome text editor", [], ["/usr/bin/gnome-text-editor"], [];
@@ -66,7 +73,17 @@ applications! {
 pub fn resolve_app(app: App, installed: impl Fn(&str) -> bool) -> Option<&'static str> {
     let mut found = app.paths().iter().copied().filter(|p| installed(p));
     let first = found.next()?;
-    if matches!(app, App::Editor | App::FileManager) && found.next().is_some() {
+    if matches!(
+        app,
+        App::Editor
+            | App::FileManager
+            | App::Settings
+            | App::Calendar
+            | App::Monitor
+            | App::Calculator
+            | App::Terminal
+    ) && found.next().is_some()
+    {
         return None;
     }
     Some(first)
@@ -74,8 +91,9 @@ pub fn resolve_app(app: App, installed: impl Fn(&str) -> bool) -> Option<&'stati
 
 pub fn new_window(app: App) -> Result<&'static [&'static str]> {
     match app {
-        App::Firefox => Ok(&["--new-window", "about:blank"]),
-        App::Chromium | App::Brave | App::Chrome => Ok(&["--new-window", "about:blank"]),
+        App::Firefox | App::Chromium | App::Brave | App::Chrome => {
+            Ok(&["--new-window", "about:blank"])
+        }
         App::Code | App::Codium | App::Gedit | App::Files => Ok(&["--new-window"]),
         _ => bail!("new window unsupported for this application"),
     }

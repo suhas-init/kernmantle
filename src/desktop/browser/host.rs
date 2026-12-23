@@ -72,11 +72,11 @@ fn read(mut input: impl Read) -> Result<Value> {
 }
 
 // Wait only for the start of a packet. Never restart a partial frame.
-fn receive(socket: &UnixStream, end: Instant) -> Result<Value> {
+fn receive(mut socket: &UnixStream, end: Instant) -> Result<Value> {
     let mut first = [0];
     while Instant::now() < end {
         ensure!(!crate::cancelled(), "cancelled");
-        match (&*socket).read_exact(&mut first) {
+        match socket.read_exact(&mut first) {
             Ok(()) => return read(first.as_slice().chain(socket)),
             Err(e)
                 if matches!(
@@ -142,10 +142,27 @@ fn relay(client: UnixStream, id: u64, replies: &mpsc::Receiver<Value>) -> Result
     Ok(())
 }
 
-pub fn native(path: &str, extension: &str) -> Result<()> {
+fn manifest() -> Result<std::path::PathBuf> {
     let expected = std::path::PathBuf::from(env::var_os("HOME").context("missing HOME")?)
         .join(".mozilla/native-messaging-hosts")
         .join(MANIFEST);
+    Ok(expected)
+}
+
+pub(super) fn installed() -> Result<()> {
+    let data: Value = serde_json::from_slice(
+        &fs::read(manifest()?).context("install the Firefox bridge before launching")?,
+    )?;
+    ensure!(
+        data["path"] == env::current_exe()?.to_str().context("invalid km path")?
+            && data["allowed_extensions"] == json!([ID]),
+        "update the Firefox native host registration"
+    );
+    Ok(())
+}
+
+pub fn native(path: &str, extension: &str) -> Result<()> {
+    let expected = manifest()?;
     ensure!(
         extension == ID && expected == std::path::Path::new(path),
         "unexpected native host identity"
