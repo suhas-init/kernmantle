@@ -1,16 +1,44 @@
 name: Checks
-on: [push, pull_request]
+
+on:
+  push:
+    branches: [main, 'release/**', 'integration/**']
+  pull_request:
+  workflow_dispatch:
+
 permissions:
   contents: read
+
+concurrency:
+  group: checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   linux:
+    name: Rust, Firefox and desktop checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - run: ./scripts/setup
-      - run: cargo fmt --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked --release
+      - name: Set up the supported Rust toolchain
+        run: |
+          rustup toolchain install 1.85.1 --profile minimal --component rustfmt,clippy
+          rustup override set 1.85.1
+      - name: Check formatting and optional integrations
+        run: |
+          cargo fmt --check
+          node tests/browser.js
+          python3 tests/registration.py
+          cmp assets/kernmantle.svg browser/firefox/kernmantle.svg
+          for script in browser/firefox/*.js; do node --check "$script"; done
+      - name: Fetch locked and checksum-pinned inputs
+        run: |
+          ./scripts/setup
+          cargo fetch --locked --target x86_64-unknown-linux-gnu
+      - name: Lint and test offline
+        run: |
+          cargo clippy --locked --offline --all-targets -- -D warnings
+          cargo test --locked --release --offline
+          ./scripts/rust-licenses > /dev/null
