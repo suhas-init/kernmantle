@@ -58,6 +58,7 @@ Use one or two different types of action, or “open Firefox and calculator”.
   Apps      list available applications · focus mousepad · open calculator and maximize it
   Firefox   visit GitHub · previous tab · switch to the second tab · scroll down two pages
             --web permits Firefox control. --search also requires toolbar confirmation.
+  Page      show numbers · open number five · show available links · show page headings
   Stop      stop listening · cancel · stop (no prefix required)
 
 Apps require --apps. Wait for the next Listening prompt before speaking again.";
@@ -120,6 +121,9 @@ fn respond(text: &str, mode: Mode, speak: bool, show: bool, gui: bool) -> Result
     }
     match kern::decide(text, mode)? {
         Decision::Stop => {
+            if matches!(mode, Mode::Web { .. }) {
+                desktop::browser::dismiss();
+            }
             if gui {
                 ui::event("Paused", "Stopped listening.")
             }
@@ -214,6 +218,14 @@ fn demo() -> Result<()> {
 }
 
 fn listen(args: &[String]) -> Result<()> {
+    let result = session(args);
+    if cancelled() && args.iter().any(|s| s == "--web") {
+        desktop::browser::dismiss();
+    }
+    result
+}
+
+fn session(args: &[String]) -> Result<()> {
     let has = |s: &str| args.iter().any(|a| a == s);
     for a in args {
         ensure!(
@@ -329,6 +341,9 @@ fn main() -> Result<()> {
             let p = kern::browser_cli(rest)?;
             ctrlc::set_handler(|| STOP.store(true, Ordering::SeqCst))?;
             let outcome = mantle::plan(vec![p]);
+            if cancelled() {
+                desktop::browser::dismiss();
+            }
             if let Some(e) = outcome.failure {
                 return Err(e);
             }

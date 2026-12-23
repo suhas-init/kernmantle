@@ -7,7 +7,7 @@ use crate::{
 use anyhow::{bail, ensure, Context, Result};
 use std::{
     env, fs,
-    io::Read,
+    io::{Read, Write},
     os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -63,7 +63,14 @@ impl Drop for Managed {
 }
 
 fn run(name: &str, args: &[&str]) -> Result<String> {
+    run_input(name, args, None)
+}
+
+fn run_input(name: &str, args: &[&str], input: Option<&str>) -> Result<String> {
     let mut cmd = helper(name)?;
+    if input.is_some() {
+        cmd.stdin(Stdio::piped());
+    }
     let limit = if name == "espeak-ng" { 10 } else { 3 };
     ensure!(!cancelled(), "cancelled");
     let mut child = Managed(
@@ -72,6 +79,14 @@ fn run(name: &str, args: &[&str]) -> Result<String> {
             .spawn()
             .with_context(|| format!("cannot start {name}"))?,
     );
+    if let Some(text) = input {
+        child
+            .0
+            .stdin
+            .take()
+            .context("missing speech input")?
+            .write_all(text.as_bytes())?;
+    }
     // A helper descendant could keep the write end open after exit.
     rustix::fs::fcntl_setfl(
         child.0.stdout.as_ref().unwrap(),
@@ -323,7 +338,8 @@ fn launch(app: App, args: &[&str]) -> Result<String> {
 }
 
 pub fn speak(reply: &str) -> Result<()> {
-    run("espeak-ng", &["-s", "165", "--", reply])?;
+    ensure!(reply.len() <= 4096, "speech feedback too long");
+    run_input("espeak-ng", &["-s", "165", "--stdin"], Some(reply))?;
     Ok(())
 }
 

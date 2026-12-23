@@ -1,12 +1,14 @@
 //! Local Firefox bridge. Only typed, bounded messages leave KERN.
 mod host;
+mod page;
+pub use page::Page;
 mod sites;
 
 use super::app_registry::App;
 use anyhow::{ensure, Result};
 use serde_json::{json, Value};
 
-pub use host::native;
+pub use host::{dismiss, native};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Text([u8; 120]);
@@ -37,6 +39,7 @@ impl Text {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {
+    Page(Page),
     Visit(App, Text),
     Search(Text),
     Find(Text),
@@ -64,6 +67,7 @@ impl Op {
     pub fn label(self) -> &'static str {
         use Op::*;
         match self {
+            Page(p) => p.label(),
             Visit(..) => "open approved website",
             Search(_) => "confirm web search",
             Find(_) => "find on page",
@@ -87,6 +91,7 @@ impl Op {
 
     pub fn describe(self) -> String {
         match self {
+            Self::Page(Page::Select(n)) => format!("open number {n}"),
             Self::Visit(a, url) => format!("{} · {}", a.label(), url.get()),
             Self::Tab(n) => format!("switch to tab {n}"),
             Self::Scroll(n) if n.abs() > 1 => format!("{} · {} pages", self.label(), n.abs() - 1),
@@ -107,6 +112,7 @@ impl Op {
     fn message(self) -> Value {
         use Op::*;
         let (op, arg) = match self {
+            Page(p) => return p.message(),
             Visit(_, url) => ("visit", json!(url.get())),
             Search(query) => ("search", json!(query.get())),
             Find(terms) => ("find", json!(terms.get())),
@@ -136,7 +142,7 @@ impl Op {
 }
 
 pub fn preflight() -> Result<()> {
-    host::request(json!({"op":"probe","arg":null}), false)
+    host::request(json!({"op":"probe","arg":null}), false).map(drop)
 }
 
 pub fn connected() -> bool {
@@ -165,7 +171,10 @@ pub fn focus() -> Result<String> {
 
 pub fn execute(op: Op) -> Result<String> {
     ensure!(op.external_app().is_none(), "expected Firefox");
-    host::request(op.message(), op.confirmation())?;
+    let result = host::request(op.message(), op.confirmation())?;
+    if matches!(op, Op::Page(_)) {
+        return page::feedback(&result);
+    }
     Ok(match op {
         Op::Visit(..) | Op::Search(_) => "Firefox opened a tab. Page load not verified.".into(),
         Op::Back | Op::Forward | Op::Reload => {

@@ -185,10 +185,12 @@ pub fn decide(text: &str, mode: Mode) -> Result<Decision> {
 // Typed terminal controls. No arbitrary transcript or query execution.
 pub fn browser_cli(args: &[String]) -> Result<Permit> {
     ensure!(
-        args.len() == 3 && args[0] == "--apply" && args[1] == "--web",
+        args.len() >= 3 && args[0] == "--apply" && args[1] == "--web",
         "expected browser --apply --web OP"
     );
+    let page = || crate::desktop::browser::Page::cli(&args[2], &args[3..]).map(Op::Page);
     let op = match args[2].as_str() {
+        _ if args.len() != 3 => page()?,
         "new" => Op::NewTab,
         "next" => Op::Next,
         "previous" => Op::Previous,
@@ -200,7 +202,7 @@ pub fn browser_cli(args: &[String]) -> Result<Permit> {
         "zoom-reset" => Op::ZoomReset,
         "down" => Op::Scroll(1),
         "up" => Op::Scroll(-1),
-        _ => bail!("unsupported browser operation"),
+        _ => page()?,
     };
     Ok(Permit(Action::Browser(op)))
 }

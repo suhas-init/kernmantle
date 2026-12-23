@@ -1,5 +1,5 @@
 use crate::{
-    desktop::browser::{site, Op, Text},
+    desktop::browser::{site, Op, Page, Text},
     kern::App,
 };
 use anyhow::{bail, ensure, Context, Result};
@@ -24,6 +24,61 @@ fn number(word: &str) -> Result<u8> {
     Ok(n)
 }
 
+fn selection(s: &str) -> Result<u8> {
+    const WORDS: [&str; 20] = [
+        "one",
+        "two",
+        "three",
+        "four",
+        "five",
+        "six",
+        "seven",
+        "eight",
+        "nine",
+        "ten",
+        "eleven",
+        "twelve",
+        "thirteen",
+        "fourteen",
+        "fifteen",
+        "sixteen",
+        "seventeen",
+        "eighteen",
+        "nineteen",
+        "twenty",
+    ];
+    let n = WORDS
+        .iter()
+        .position(|w| *w == s)
+        .map(|i| i as u8 + 1)
+        .or_else(|| s.parse::<u8>().ok())
+        .filter(|n| (1..=20).contains(n))
+        .context("say a number from one to twenty")?;
+    Ok(n)
+}
+
+fn page(s: &str) -> Result<Option<Page>> {
+    Ok(Some(match s {
+        "what can i click" | "show controls" => Page::Controls,
+        "show links" | "show available links" => Page::Links,
+        "show headings" | "show page headings" => Page::Headings,
+        "show navigation options" => Page::Navigation,
+        "what page am i on" | "show page title" => Page::Identity,
+        "show numbers" | "refresh numbers" | "show clickable elements" => Page::Numbers,
+        "hide numbers" | "remove numbers" => Page::Hide,
+        _ => {
+            if let Some(n) = s
+                .strip_prefix("open number ")
+                .or_else(|| s.strip_prefix("click number "))
+            {
+                Page::Select(selection(n)?)
+            } else {
+                return Ok(None);
+            }
+        }
+    }))
+}
+
 pub(super) fn parse(s: &str) -> Result<Option<Op>> {
     use Op::*;
     let explicit = s
@@ -37,6 +92,9 @@ pub(super) fn parse(s: &str) -> Result<Option<Op>> {
             .any(|suffix| s.ends_with(suffix))
     {
         bail!("name just one browser")
+    }
+    if let Some(p) = page(s)? {
+        return Ok(Some(Op::Page(p)));
     }
     let fixed = match s {
         "new tab" | "open new tab" | "open a new tab" | "create a new tab" => NewTab,

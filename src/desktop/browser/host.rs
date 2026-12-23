@@ -92,34 +92,44 @@ fn receive(mut socket: &UnixStream, end: Instant) -> Result<Value> {
     bail!("Firefox bridge timed out")
 }
 
-fn checked(msg: Value, state: &str) -> Result<()> {
+fn checked(msg: &Value, state: &str) -> Result<()> {
     match msg["state"].as_str() {
         Some(s) if s == state => Ok(()),
         Some("ambiguous") => bail!("Firefox needs a single normal non-private window"),
         Some("denied") => bail!("Firefox confirmation declined or expired"),
         Some("changed") => bail!("Firefox target changed; command stopped"),
+        Some("stale") => bail!("Firefox numbers expired or changed; say show numbers again"),
         Some("grant") => bail!("click the Kernmantle toolbar button on a normal page first"),
         _ => bail!("Firefox operation unsupported or unverified"),
     }
 }
 
-pub(super) fn request(cmd: Value, approval: bool) -> Result<()> {
+// Cancellation can only remove UI. Do not wait for a response after SIGINT.
+pub fn dismiss() {
+    if let Ok(socket) = connect() {
+        let _ = send(socket, &json!("dismiss"));
+    }
+}
+
+pub(super) fn request(cmd: Value, approval: bool) -> Result<Value> {
     let socket = connect()?;
     let end = Instant::now() + Duration::from_secs(if approval { 22 } else { 4 });
     send(&socket, &cmd)?;
-    checked(receive(&socket, end)?, "ready")?;
+    checked(&receive(&socket, end)?, "ready")?;
     ensure!(!crate::cancelled() && Instant::now() < end, "cancelled");
     send(&socket, &json!("commit"))?;
-    checked(
-        receive(&socket, Instant::now() + Duration::from_secs(5))?,
-        "done",
-    )
+    let msg = receive(&socket, Instant::now() + Duration::from_secs(5))?;
+    checked(&msg, "done")?;
+    Ok(msg)
 }
 
 fn relay(client: UnixStream, id: u64, replies: &mpsc::Receiver<Value>) -> Result<()> {
     verify(&client)?;
     let Ok(op) = read(&client) else { return Ok(()) }; // preflight
     let post = |msg: &Value| send(io::stdout().lock(), msg);
+    if op == "dismiss" {
+        return post(&json!({"dismiss":true}));
+    }
     post(&json!({"id":id,"prepare":op}))?;
     for stage in ["ready", "done"] {
         let limit = Instant::now() + Duration::from_secs(if stage == "ready" { 22 } else { 6 });

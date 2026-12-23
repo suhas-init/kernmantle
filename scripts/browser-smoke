@@ -21,7 +21,20 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/html")
         self.end_headers()
         title = b"Second" if self.path == "/second" else b"Local Kernmantle"
-        self.wfile.write(b"<!doctype html><title>" + title + b"</title><p>installation</p>")
+        self.wfile.write(b"""<!doctype html><title>""" + title + b"""</title>
+        <h1>Welcome</h1>
+        <nav aria-label="Guide">
+          <a id="guide" href="#install">Installation</a>
+          <a href="#install">Details</a> <a href="#privacy">Details</a>
+          <a hidden href="#install">Hidden link</a>
+          <a href="/unsafe" download>File</a>
+        </nav>
+        <button disabled>Disabled</button><button onclick="window.clicked=true">Submit</button>
+        <input type="password" value="private-fixture">
+        <h2>Getting started</h2><p>Local introduction.</p>
+        <div style="height:140vh"></div><h2 id="install">System requirements</h2>
+        <div style="height:140vh"></div><h2 id="privacy">Privacy policy</h2>
+        <div style="height:140vh"></div>""")
 
     def log_message(self, *_):
         pass
@@ -65,8 +78,21 @@ def exercise(sock, server, exe, clip, env):
             raise RuntimeError(error["message"])
         return result
 
-    def control(op):
-        sp.run([exe, "browser", "--apply", "--web", op], env=env, check=True, timeout=10)
+    def control(*op, reject=False):
+        result = sp.run([exe, "browser", "--apply", "--web", *op], env=env,
+                        text=True, capture_output=True, timeout=10)
+        assert (result.returncode != 0) == reject, (op, result.stdout, result.stderr)
+        return (result.stderr if reject else result.stdout).strip()
+
+    def fixture(script):
+        return call("WebDriver:ExecuteScript", script=script, args=[], newSandbox=True,
+                    sandbox=None, line=1, filename="fixture")["value"]
+
+    def keys(*sequence):
+        actions = [{"type":"keyDown", "value":k} for k in sequence]
+        actions.extend({"type":"keyUp", "value":k} for k in reversed(sequence))
+        call("WebDriver:PerformActions", actions=[{"type":"key", "id":"keys", "actions":actions}])
+        time.sleep(0.25)
 
     read()
     call("WebDriver:NewSession", capabilities={"alwaysMatch": {}})
@@ -75,6 +101,45 @@ def exercise(sock, server, exe, clip, env):
     addon = call("Addon:Install", path=str(ROOT / "browser/firefox"), temporary=True)
     assert addon["value"] == "browser@kernmantle.local"
     time.sleep(2)
+    assert "toolbar" in control("numbers", reject=True)
+    # Use Firefox's own toolbar in this disposable test profile. No direct
+    # permission changes and no extension code or page scripts in chrome.
+    call("Marionette:SetContext", value="chrome")
+    def click(selector):
+        item = call("WebDriver:FindElement", using="css selector", value=selector)["value"]
+        call("WebDriver:ElementClick", id=next(iter(item.values())))
+        time.sleep(0.5)
+
+    click("#unified-extensions-button")
+    click("#browser_kernmantle_local-browser-action .unified-extensions-item-action-button")
+    keys("\ue00c")
+    call("Marionette:SetContext", value="content")
+    assert "Local Kernmantle" in control("identity")
+    assert "Getting started" in control("headings")
+    items = control("controls")
+    assert "Installation" in items and "Submit" in items
+    assert not any(label in items for label in ("Hidden", "Disabled", "private-fixture"))
+    assert "Guide" in control("navigation")
+    assert "Showing 5" in control("numbers")
+    overlay = "return document.documentElement.lastElementChild.localName === 'div'"
+    assert fixture(overlay)
+    assert "manual" in control("select","4")
+    assert "manual" in control("select","5")
+    fixture("document.getElementById('guide').href='#privacy'")
+    assert "expired" in control("select","1", reject=True)
+    assert not fixture(overlay)
+    fixture("document.getElementById('guide').href='#install'")
+    control("numbers")
+    keys("\ue00c")
+    assert not fixture(overlay)
+    assert "expired" in control("select","1", reject=True)
+    assert fixture("return !window.clicked && scrollY === 0")
+    control("numbers")
+    assert "in view" in control("select","1")
+    assert fixture("return Math.abs(document.getElementById('install').getBoundingClientRect().top)<2")
+    assert not fixture(overlay)
+    fixture("window.scrollTo(0,0)")
+    print("Page inspection, numbering, safe navigation and stale guards passed", flush=True)
     control("zoom-in")
     assert len(call("WebDriver:GetWindowHandles")) == 1
     call("WebDriver:Navigate", url=f"http://127.0.0.1:{server.server_port}/second")
@@ -97,7 +162,7 @@ def test(env):
     home = Path(env["HOME"])
     # A distinct executable inode prevents talking to an existing user's bridge.
     exe = home / "km"
-    shutil.copyfile(ROOT / "target/release/km", exe)
+    shutil.copyfile(ROOT / os.environ.get("KM_BIN","target/release/km"), exe)
     exe.chmod(0o700)
     env["KM_MODEL_DIR"] = str(ROOT / "models/en-20230626")
     env["XDG_CACHE_HOME"] = str(home)
@@ -121,7 +186,7 @@ user_pref("network.proxy.ssl", "127.0.0.1");
 user_pref("network.proxy.ssl_port", 1);
 """)
     args = [os.environ.get("FIREFOX", "firefox-esr"), "-no-remote", "-headless",
-            "-profile", profile, "-marionette", "about:blank"]
+            "-profile", profile, "-marionette", "-remote-allow-system-access", "about:blank"]
     with http.server.HTTPServer(("127.0.0.1", 0), Fixture) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         with sp.Popen(args, env=env, stdout=sp.DEVNULL, stderr=sp.DEVNULL) as ff:
