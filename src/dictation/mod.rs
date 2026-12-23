@@ -1,5 +1,7 @@
 //! A finalized turn has exactly one destination. Prose never falls back
 //! to the command planner, including after pause or verification failure.
+mod format;
+mod history;
 use crate::{
     cancelled,
     desktop::text::Editor,
@@ -10,6 +12,7 @@ use crate::{
     ui, STOP,
 };
 use anyhow::{bail, ensure, Context, Result};
+use history::{Edit, History};
 use std::{
     sync::atomic::Ordering,
     thread,
@@ -28,6 +31,7 @@ enum Turn<'a> {
     Pause,
     Resume,
     Start,
+    Edit(Edit<'a>),
     Text(&'a str, bool),
     Command,
     Ignore,
@@ -46,6 +50,11 @@ fn parse<'a>(state: State, raw: &'a str) -> Turn<'a> {
     }
     if matches!(state, State::Stopped) || text.is_empty() {
         return Turn::Ignore;
+    }
+    if prefixed.is_some() && state != State::Paused {
+        if let Some(edit) = history::parse(body) {
+            return Turn::Edit(edit);
+        }
     }
     if state == State::Command {
         if prefixed.is_some() {
@@ -85,7 +94,7 @@ struct Session {
     state: State,
     grant: Option<TextGrant>,
     editor: Option<Editor>,
-    buffer: String,
+    history: History,
     plain: bool,
     show: bool,
     mode: Mode,
@@ -96,27 +105,43 @@ impl Session {
         if let Some(grant) = &self.grant {
             self.editor = Some(Editor::bind(grant)?);
         }
-        self.buffer.clear();
+        self.history = History::default();
         self.last = Instant::now();
         Ok(())
     }
 
-    fn commit(&mut self, next: String) -> Result<()> {
+    fn commit(&mut self, draft: format::Draft, op: Option<Edit<'_>>) -> Result<()> {
+        let next = &draft.text;
+        let old = &self.history.current.text;
+        let common = old
+            .chars()
+            .zip(next.chars())
+            .take_while(|(a, b)| a == b)
+            .count();
+        ensure!(
+            old.chars().count() - common <= 512,
+            "edit too large; review in Mousepad"
+        );
         ensure!(
             next.len() <= 8192 && !cancelled(),
             "cancelled or buffer full"
         );
         if let Some(grant) = &self.grant {
             let target = self.editor.as_mut().context("authorize Mousepad first")?;
-            mantle::edit(target, grant.edit(&self.buffer, &next)?)?;
+            mantle::edit(target, grant.edit(old, next)?)?;
             eprintln!("Verified · Mousepad");
         } else {
             eprintln!("Preview · local buffer only");
         }
-        self.buffer = next;
+        self.history.record(draft, op);
+        match op {
+            Some(Edit::Correct) => eprintln!("Correction · dictate a replacement segment"),
+            Some(Edit::Select(_)) => eprintln!("Voice selection · session text only"),
+            _ => {}
+        }
         self.last = Instant::now();
         if self.show {
-            println!("{}", self.buffer);
+            println!("{}", self.history.current.text);
         }
         Ok(())
     }
@@ -129,7 +154,7 @@ impl Session {
         ensure!(!cancelled(), "cancelled");
         if self.state == State::Command && self.last.elapsed() > Duration::from_secs(45) {
             self.editor = None;
-            self.buffer.clear();
+            self.history = History::default();
         }
         match parse(self.state, text) {
             Turn::Stop => self.state = State::Stopped,
@@ -139,7 +164,7 @@ impl Session {
                     if let Some(g) = &self.grant {
                         mantle::edit(
                             self.editor.as_mut().context("restart dictation")?,
-                            g.edit(&self.buffer, &self.buffer)?,
+                            g.edit(&self.history.current.text, &self.history.current.text)?,
                         )?;
                     }
                     self.state = State::Dictating;
@@ -153,24 +178,16 @@ impl Session {
                 if self.state == State::Command && self.editor.is_none() {
                     self.bind()?;
                 }
-                let mut next = self.buffer.clone();
-                if !next.is_empty() {
-                    next.push(' ');
-                }
-                if !literal && !self.plain && self.buffer.is_empty() {
-                    let mut chars = words.chars();
-                    if let Some(first) = chars.next() {
-                        next.extend(first.to_uppercase());
-                    }
-                    next.push_str(chars.as_str());
-                } else {
-                    next.push_str(words);
-                }
-                self.commit(next)?;
+                let draft = self.history.append(words, literal || self.plain)?;
+                self.commit(draft, None)?;
+            }
+            Turn::Edit(edit) => {
+                let draft = self.history.edit(edit)?;
+                self.commit(draft, Some(edit))?;
             }
             Turn::Command => {
                 self.editor = None;
-                self.buffer.clear();
+                self.history = History::default();
                 if crate::respond(text, self.mode, false, false, false)? {
                     self.state = State::Stopped;
                 }
@@ -221,7 +238,7 @@ pub fn run(args: &[String], direct: bool) -> Result<()> {
         },
         grant,
         editor: None,
-        buffer: String::new(),
+        history: History::default(),
         plain: has("--plain"),
         show: has("--show-text"),
         mode: Mode::Live {
@@ -281,6 +298,69 @@ pub fn run(args: &[String], direct: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn continuous_editing() -> Result<()> {
+        let mut session = Session {
+            state: State::Dictating,
+            grant: None,
+            editor: None,
+            history: History::default(),
+            plain: false,
+            show: false,
+            mode: Mode::Preview,
+            last: Instant::now(),
+        };
+        for (input, want) in [
+            ("hello", "Hello"),
+            ("comma how are you question mark", "Hello, how are you?"),
+            ("computer pause dictation", "Hello, how are you?"),
+            ("computer open terminal", "Hello, how are you?"),
+            ("computer resume dictation", "Hello, how are you?"),
+            ("my first project", "Hello, how are you? My first project"),
+            (
+                "computer replace first with second",
+                "Hello, how are you? My second project",
+            ),
+            ("computer undo that", "Hello, how are you? My first project"),
+            (
+                "computer redo that",
+                "Hello, how are you? My second project",
+            ),
+            (
+                "computer select the last word",
+                "Hello, how are you? My second project",
+            ),
+            (
+                "computer uppercase selection",
+                "Hello, how are you? My second PROJECT",
+            ),
+            ("computer delete the last sentence", "Hello, how are you?"),
+            ("this is wrong", "Hello, how are you? This is wrong"),
+            ("computer correct that", "Hello, how are you? This is wrong"),
+            ("this is right", "Hello, how are you? This is right"),
+            (
+                "computer delete the last word",
+                "Hello, how are you? This is",
+            ),
+            (
+                "computer capitalize the last word",
+                "Hello, how are you? This Is",
+            ),
+            (
+                "computer insert a new paragraph",
+                "Hello, how are you? This Is\n\n",
+            ),
+        ] {
+            session.turn(input)?;
+            assert_eq!(session.history.current.text, want);
+        }
+        session.turn(&"ordinary prose and not a command ".repeat(12))?;
+        assert!(session.history.current.text.len() > 160);
+        assert!(session.turn("computer replace prose with other").is_err());
+        session.turn("computer finish dictation")?;
+        assert!(session.state == State::Stopped);
+        Ok(())
+    }
     #[test]
     fn prose_cannot_dispatch() {
         for s in [
