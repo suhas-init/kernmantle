@@ -132,6 +132,7 @@ struct Session {
     history: History,
     plain: bool,
     show: bool,
+    gui: bool,
     mode: Mode,
     recent: crate::context::Recent,
     last: Instant,
@@ -176,6 +177,16 @@ impl Session {
             _ => {}
         }
         self.last = Instant::now();
+        if self.gui {
+            ui::event("Buffer", &self.history.current.text);
+            let message = match op {
+                Some(Edit::Correct) => "Say the replacement segment.",
+                Some(Edit::Select(_)) => "Voice selection active in dictated text.",
+                _ if self.grant.is_some() => "Mousepad · verified by readback",
+                _ => "Local preview · select text to copy",
+            };
+            ui::event("Dictating", message);
+        }
         if self.show {
             println!("{}", self.history.current.text);
         }
@@ -285,6 +296,7 @@ pub fn run(args: &[String], direct: bool) -> Result<()> {
     while let Some(flag) = flags.next() {
         match flag.as_str() {
             "--apply" | "--once" | "--show-text" | "--plain" => {}
+            "--ui" if direct => {}
             "--preview" if direct => {}
             "--app" if direct && app.is_none() => {
                 app = Some(flags.next().context("missing editor")?.as_str())
@@ -307,7 +319,12 @@ pub fn run(args: &[String], direct: bool) -> Result<()> {
             has("--apply"),
         )?)
     };
+    let gui = has("--ui");
+    ensure!(!gui || !has("--show-text"), "use the private preview");
     let _session = ui::claim()?;
+    if gui {
+        ui::watch_dictation();
+    }
     ctrlc::set_handler(|| STOP.store(true, Ordering::SeqCst))?;
     let once = has("--once");
     let mut session = Session {
@@ -322,6 +339,7 @@ pub fn run(args: &[String], direct: bool) -> Result<()> {
         recent: Default::default(),
         plain: has("--plain"),
         show: has("--show-text"),
+        gui,
         mode: Mode::Live {
             apps: has("--apps"),
         },
@@ -334,6 +352,9 @@ pub fn run(args: &[String], direct: bool) -> Result<()> {
         eprintln!("PREVIEW · local only · use --show-text to display buffer");
     }
     if direct && session.grant.is_some() {
+        if gui {
+            ui::event("Focus Mousepad","Click the document within five seconds. Keep one tab and place the caret at the end.");
+        }
         eprintln!("Focus Mousepad within 5 seconds · one tab, caret at end");
         while !cancelled() && session.last.elapsed() < Duration::from_secs(5) {
             if session.bind().is_ok() {
@@ -342,11 +363,21 @@ pub fn run(args: &[String], direct: bool) -> Result<()> {
             thread::sleep(Duration::from_millis(150));
         }
         if session.editor.is_none() {
-            session.bind()?;
+            session.bind().context("cannot authorize Mousepad")?;
         }
     }
+    if gui {
+        ui::event(
+            "Processing",
+            if session.editor.is_some() {
+                "Mousepad verified · loading offline speech…"
+            } else {
+                "Local preview · loading offline speech…"
+            },
+        );
+    }
     let mut engine = Engine::writing(direct)?;
-    let mut capture = Capture::open()?;
+    let mut capture = None;
     while !cancelled() && Instant::now() < deadline && session.state != State::Stopped {
         let prose = session.state != State::Command;
         if prose != engine.prose() {
@@ -361,22 +392,78 @@ pub fn run(args: &[String], direct: bool) -> Result<()> {
                 _ => "Command mode · say “computer start dictation”",
             }
         );
-        let Some(text) = capture.listen(&engine, deadline)? else {
+        if capture.is_none() {
+            capture = Some(Capture::open()?);
+        }
+        if gui && session.state == State::Paused {
+            ui::event("Paused", "Only resume and stop controls are active.");
+        }
+        let lost = || {
+            session.state == State::Dictating
+                && session.editor.as_ref().is_some_and(|target| target.lost())
+        };
+        let result = capture
+            .as_mut()
+            .unwrap()
+            .listen_until(&engine, deadline, lost);
+        if gui && ui::holding() {
+            capture = None;
+            session.state = State::Paused;
+            ui::event(
+                "Paused",
+                "Microphone off. Resume to check the same document again.",
+            );
+            while !STOP.load(Ordering::SeqCst)
+                && Instant::now() < deadline
+                && !ui::resume_requested()
+            {
+                thread::sleep(Duration::from_millis(80));
+            }
+            ui::release();
+            if cancelled() || Instant::now() >= deadline {
+                break;
+            }
+            if let Some(target) = session.editor.as_mut() {
+                ui::event(
+                    "Focus Mousepad",
+                    "Refocus the same document within five seconds.",
+                );
+                let until = deadline.min(Instant::now() + Duration::from_secs(5));
+                while !cancelled() && Instant::now() < until && target.renew().is_err() {
+                    thread::sleep(Duration::from_millis(150));
+                }
+            }
+            session
+                .turn("computer resume dictation")
+                .context("Mousepad resume refused")?;
+            ui::event("Dictating", "Resumed · waiting for speech");
+            continue;
+        }
+        if cancelled() || Instant::now() >= deadline {
+            break;
+        }
+        if lost() {
+            session.state = State::Paused;
+            eprintln!("Focus changed · discarded segment · refocus Mousepad and explicitly resume");
+            continue;
+        }
+        let Some(text) = result? else {
             if once && !cancelled() {
                 bail!("listening timed out")
             }
             break;
         };
-        if session.state == State::Dictating
-            && session.editor.as_ref().is_some_and(|target| target.lost())
-        {
-            session.state = State::Paused;
-            eprintln!("Focus changed · discarded segment · refocus Mousepad and explicitly resume");
-        }
         session.turn(&text)?;
         if once {
             break;
         }
+    }
+    drop(capture);
+    if gui {
+        ui::event(
+            "Stopped",
+            "Dictation ended. Review your text before saving.",
+        );
     }
     eprintln!("Stopped · microphone session ended");
     Ok(())
@@ -395,6 +482,7 @@ mod tests {
             recent: Default::default(),
             plain: false,
             show: false,
+            gui: false,
             mode: Mode::Preview,
             last: Instant::now(),
         };

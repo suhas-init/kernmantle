@@ -28,6 +28,7 @@ def document(obj):
 
 
 def smoke(pid):
+    helpers["run"](km, "window", "focus", "--app", "mousepad", "--apps", "--apply")
     desktop = Atspi.get_desktop(0)
     app = next(a for a in (desktop.get_child_at_index(i)
                            for i in range(desktop.get_child_count()))
@@ -35,7 +36,7 @@ def smoke(pid):
     view = document(app)
     read = lambda: Atspi.Text.get_text(view, 0, -1)
     assert read() == ""
-    with sp.Popen([km, "dictate", "--apply", "--app", "mousepad", "--once"],
+    with sp.Popen([km, "dictate", "--apply", "--app", "mousepad"],
                   stdout=sp.PIPE, stderr=sp.STDOUT, text=True) as child:
         lines = Queue()
 
@@ -58,7 +59,7 @@ def smoke(pid):
             until("Listening")
             path = Path(os.environ["HOME"]) / "sample.wav"
             sp.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi",
-                    "-i", "flite=text=" + phrase + ":voice=slt",
+                    "-i", "flite=text='" + phrase.replace("computer ", "computer, ") + "':voice=slt",
                     "-af", "aresample=16000,adelay=300", path], check=True)
             sp.run(["paplay", "-d", "test_input", "--latency-msec=40", path], check=True)
             return time.monotonic()
@@ -67,10 +68,59 @@ def smoke(pid):
             sent = say("today i completed the first version of my linux project")
             until("Verified")
             print("Synthetic readback", read(), round(1000*(time.monotonic()-sent)), "ms")
-            assert child.wait(timeout=6) == 0
+            sample = read()
+            assert "first" in sample
+            for phrase, expected in [
+                    ("computer replace first with second", sample.replace("first", "second")),
+                    ("computer scratch that", sample)]:
+                say(phrase)
+                until("Verified")
+                print("Synthetic edit", read(), flush=True)
+                assert read() == expected
+            say("computer stop dictation")
+            try:
+                assert child.wait(timeout=6) == 0 and read() == sample
+            except sp.TimeoutExpired:
+                print("Unexpected synthetic readback", read())
+                raise
+            print("PASS synthetic dictation, correction, undo and stop")
         finally:
             if child.poll() is None:
                 child.kill()
+
+
+def gtk_controls():
+    wait = helpers["wait"]
+    w = helpers["window"]()
+
+    def state(value):
+        wait(lambda: w.state.get_text() == value or w.child is None)
+        assert w.child, w.detail.get_text()
+
+    def window(op):
+        helpers["run"](km, "window", op, "--app", "mousepad", "--apps", "--apply")
+
+    try:
+        w.write.set_active(True)
+        w.begin.clicked()
+        state("Focus Mousepad")
+        window("focus")
+        state("Listening")
+        window("minimize")
+        state("Paused")
+        w.pause.clicked()
+        state("Focus Mousepad")
+        window("focus")
+        state("Listening")
+        w.pause.clicked()
+        state("Paused")
+        assert not helpers["inputs"]()
+        w.stop.clicked()
+        wait(lambda: w.child is None, 5)
+        assert not helpers["inputs"]() and not w.write.get_active()
+        print("PASS GTK handoff, focus loss, explicit resume, pause and worker cleanup")
+    finally:
+        w.close()
 
 
 with helpers["pulse"](), sp.Popen(["xfwm4", "--compositor=off", "--sm-client-disable"]) as wm:
@@ -79,7 +129,10 @@ with helpers["pulse"](), sp.Popen(["xfwm4", "--compositor=off", "--sm-client-dis
         with sp.Popen(["/usr/bin/mousepad", "--disable-server"]) as editor:
             try:
                 time.sleep(2)
-                smoke(editor.pid)
+                if os.environ.get("KM_TEST_GTK"):
+                    gtk_controls()
+                else:
+                    smoke(editor.pid)
             finally:
                 editor.kill()
     finally:

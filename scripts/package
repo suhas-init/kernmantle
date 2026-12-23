@@ -49,7 +49,7 @@ Section: utils
 Priority: optional
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: libc6 (>= 2.39), libstdc++6 (>= 12), libgcc-s1, pulseaudio-utils$gui_deps
-Recommends: playerctl, espeak-ng
+Recommends: playerctl, espeak-ng, at-spi2-core, mousepad
 Description: Offline English voice commands for the Linux desktop
  Foreground voice assistant with a local English model, preview mode,
  explicit desktop permissions and no autostart. Development preview.

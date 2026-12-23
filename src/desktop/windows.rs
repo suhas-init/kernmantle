@@ -349,7 +349,7 @@ pub fn focused(app: crate::kern::App) -> Result<(Window, u32)> {
 
 // A passive X11 subscription catches even a switch away and back between
 // two speech turns. No global input listener or recurring server queries.
-pub struct FocusWatch(Display);
+pub struct FocusWatch(Display, std::cell::Cell<bool>);
 impl FocusWatch {
     pub fn new(window: Window) -> Result<Self> {
         with_display(|d| {
@@ -359,11 +359,14 @@ impl FocusWatch {
             )?
             .check()?;
             ensure!(d.state(window)?.0, "window lost focus");
-            Ok(Self(d))
+            Ok(Self(d, std::cell::Cell::new(false)))
         })
     }
     pub fn lost(&self) -> bool {
-        !matches!(self.0.c.poll_for_event(), Ok(None))
+        if !matches!(self.0.c.poll_for_event(), Ok(None)) {
+            self.1.set(true);
+        }
+        self.1.get()
     }
 }
 

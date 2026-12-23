@@ -156,6 +156,14 @@ impl Capture {
     }
 
     pub fn listen(&mut self, engine: &Engine, deadline: Instant) -> Result<Option<String>> {
+        self.listen_until(engine, deadline, || false)
+    }
+    pub fn listen_until(
+        &mut self,
+        engine: &Engine,
+        deadline: Instant,
+        interrupt: impl Fn() -> bool,
+    ) -> Result<Option<String>> {
         // Native inference can stall longer than a frame. Keep checking
         // timestamps, gating and draining the recorder independently. A
         // bounded FIFO absorbs a pre-roll burst plus 12 live frames.
@@ -187,7 +195,7 @@ impl Capture {
                 }
                 (stream, replay)
             });
-            let turn = self.collect(deadline, &tx, engine.prose());
+            let turn = self.collect(deadline, &tx, engine.prose(), interrupt);
             self.accepting.store(false, Ordering::Release);
             if !matches!(turn, Ok(Some(_))) {
                 abort.store(true, Ordering::Release);
@@ -228,6 +236,7 @@ impl Capture {
         deadline: Instant,
         tx: &std::sync::mpsc::SyncSender<[f32; FRAME]>,
         prose: bool,
+        interrupt: impl Fn() -> bool,
     ) -> Result<Option<(Instant, usize)>> {
         let send = |frame| {
             tx.try_send(frame)
@@ -244,7 +253,7 @@ impl Capture {
         let mut last = Instant::now();
         let mut ready = false;
         let mut startup = None;
-        while !cancelled() && Instant::now() < deadline {
+        while !cancelled() && Instant::now() < deadline && !interrupt() {
             let (captured, samples) = match self.recv.recv_timeout(Duration::from_millis(80)) {
                 Ok(pair) => pair,
                 Err(RecvTimeoutError::Timeout) if last.elapsed() < Duration::from_secs(4) => {

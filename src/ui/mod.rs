@@ -13,7 +13,7 @@ use std::{
         },
     },
     process::Command,
-    sync::atomic::Ordering,
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 pub fn open() -> Result<()> {
@@ -156,4 +156,34 @@ pub fn failure(err: &anyhow::Error) {
         ""
     };
     event(state, &format!("{prefix}{detail}"));
+}
+
+// The private GTK pipe can suspend capture or request a fresh focus
+// check. It never carries text, target names or desktop commands.
+static HOLD: AtomicBool = AtomicBool::new(false);
+static RESUME: AtomicBool = AtomicBool::new(false);
+pub fn holding() -> bool {
+    HOLD.load(Ordering::Acquire)
+}
+pub fn resume_requested() -> bool {
+    RESUME.swap(false, Ordering::AcqRel)
+}
+pub fn release() {
+    HOLD.store(false, Ordering::Release)
+}
+pub fn watch_dictation() {
+    std::thread::spawn(|| {
+        let mut key = [0u8];
+        while std::io::stdin().read_exact(&mut key).is_ok() {
+            match key[0] {
+                b'p' => HOLD.store(true, Ordering::Release),
+                b'r' => {
+                    HOLD.store(true, Ordering::Release);
+                    RESUME.store(true, Ordering::Release);
+                }
+                _ => break,
+            }
+        }
+        STOP.store(true, Ordering::SeqCst);
+    });
 }

@@ -22,7 +22,7 @@ use std::{
 
 static STOP: AtomicBool = AtomicBool::new(false);
 fn cancelled() -> bool {
-    STOP.load(Ordering::SeqCst)
+    STOP.load(Ordering::SeqCst) || ui::holding()
 }
 
 const HELP: &str = "Kernmantle · offline English voice control for Linux
@@ -387,6 +387,17 @@ fn main() -> Result<()> {
         "apps" if rest.is_empty() || rest == ["--json"] => desktop::apps::list(!rest.is_empty()),
         "status" if rest.len() == 1 => println!("{}", mantle::status(&rest[0])?),
         "demo" if rest.is_empty() => demo()?,
+        "dictate" if rest.iter().any(|a| a == "--ui") => {
+            if let Err(err) = dictation::run(rest, true) {
+                if format!("{err:#}").contains("Mousepad") || format!("{err:#}").contains("editor")
+                {
+                    ui::event("Error","Check Mousepad before retrying. Use one focused, editable tab with the caret at the end. Preview works without X11.");
+                } else {
+                    ui::failure(&err);
+                }
+                bail!("dictation session failed")
+            }
+        }
         "dictate" => dictation::run(rest, true)?,
         "listen" if rest.iter().any(|a| a == "--write") => dictation::run(rest, false)?,
         "listen" if rest.iter().any(|s| s == "--ui") => {

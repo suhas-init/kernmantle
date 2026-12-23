@@ -163,12 +163,32 @@ class Assistant(Gtk.Window):
         self.state = label("Checking setup…", "titletext")
         self.detail = label("Checking your local model and audio service.")
         self.guide = label("Wait for Listening, then say “Computer, what time is it?”", "hint")
+        self.dictating = self.paused = False
+        writing = Gtk.Expander(label="Dictation")
+        panel = column(8)
+        writing.add(panel)
+        self.write = Gtk.CheckButton(label="Allow writing in Mousepad for this session (X11)")
+        self.begin = button("Start dictation", self.dictate)
+        self.pause = button("Pause", self.pause_dictation)
+        row = Gtk.Box(spacing=8)
+        row.add(self.begin)
+        row.add(self.pause)
+        self.draft = Gtk.TextView(editable=False, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+        self.draft.set_left_margin(8)
+        self.draft.set_right_margin(8)
+        preview = Gtk.ScrolledWindow()
+        preview.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        preview.set_min_content_height(90)
+        preview.add(self.draft)
+        for item in (label("Preview locally or allow Mousepad and click its document within five seconds. Say “computer, stop dictation” to finish.", "hint"),
+                     self.write, row, preview, button("Clear preview", self.clear_preview)):
+            panel.pack_start(item, False, False, 0)
         self.model = label("Offline recognition · Checking…")
         self.mic = label("Microphone · Checking…")
         self.desktop = label("", "hint")
         self.refresh = button("Refresh diagnostics", self.check)
         self.refresh.set_halign(Gtk.Align.START)
-        for widget in (self.mode, self.state, self.detail, self.guide,
+        for widget in (self.mode, self.state, self.detail, self.guide, writing,
                        Gtk.Separator(), self.model, self.mic, self.desktop, self.refresh):
             home.pack_start(widget, False, False, 0)
 
@@ -202,6 +222,7 @@ class Assistant(Gtk.Window):
                 ("Audio and media", "Mute  ·  Unmute  ·  Volume up  ·  Volume down\nPlay music  ·  Pause music  ·  Next track"),
                 ("Apps with permission", "Open calculator  ·  Open files  ·  Open Firefox\nOnly installed, approved targets can launch."),
                 ("Firefox with permission", "Open GitHub  ·  Previous tab  ·  Scroll down two pages\nClick the extension button for page access or confirmation."),
+                ("Dictation", "Start dictation on Home. Say “comma”, “full stop” or “new paragraph”. Use “literal” to escape formatting. Try “computer, scratch that” or “computer, pause dictation”."),
                 ("End a turn", "Say “stop listening” or press Escape.")]:
             commands.add(label(heading, "mode"))
             commands.add(label(text))
@@ -274,6 +295,10 @@ class Assistant(Gtk.Window):
         busy = self.child is not None
         for widget in (self.refresh, self.settings, self.commands):
             widget.set_sensitive(not busy)
+        self.write.set_sensitive(not busy)
+        self.begin.set_sensitive(self.available and not busy)
+        self.pause.set_sensitive(self.dictating and busy and not self.stopping
+                                 and self.state.get_text() in ("Listening", "Paused"))
         self.stop.set_sensitive(busy and not self.checking and not self.stopping)
         self.permission()
 
@@ -314,9 +339,45 @@ class Assistant(Gtk.Window):
             self.state.set_text("Ready")
             self.intro(False)
 
+    def clear_preview(self, *_):
+        self.draft.get_buffer().set_text("")
+
+    def dictate(self, *_):
+        if self.child or not self.available:
+            return
+        args = ["dictate", "--ui"]
+        if self.write.get_active():
+            args.extend(["--apply", "--app", "mousepad"])
+        else:
+            args.append("--preview")
+        self.live.set_active(False)
+        self.write.set_active(False)
+        self.clear_preview()
+        self.dictating = True
+        self.paused = False
+        self.pause.set_label("Pause")
+        self.result = self.command = ""
+        self.state.set_text("Processing")
+        self.detail.set_text("Preparing offline dictation…")
+        self.spawn(args)
+        if self.child:
+            self.mode.set_text("DICTATION  /  " + ("MOUSEPAD" if "--apply" in args else "LOCAL PREVIEW"))
+            self.stop.grab_focus()
+        else:
+            self.dictating = False
+
+    def pause_dictation(self, *_):
+        if self.child and self.dictating and not self.stopping:
+            self.pause.set_sensitive(False)
+            try:
+                self.child.get_stdin_pipe().write_all(b"r" if self.paused else b"p", None)
+            except GLib.Error:
+                self.cancel()
+
     def start(self, *_):
         if not self.listen.get_sensitive():
             return
+        self.clear_preview()
         args = ["listen", "--once", "--ui"]
         if self.live.get_active():
             args.append("--apply")
@@ -363,8 +424,14 @@ class Assistant(Gtk.Window):
         if not self.stopping:
             text = raw.decode("utf-8", errors="replace")
             if not self.checking and text.startswith("Listening ·"):
-                self.state.set_text("Listening")
-                self.detail.set_text("Say one command. Press Escape to stop immediately.")
+                if self.dictating:
+                    self.state.set_text("Paused" if self.paused else "Listening")
+                    if "loading offline" in self.detail.get_text():
+                        self.detail.set_text("Speak naturally. Pause between segments.")
+                    self.controls()
+                else:
+                    self.state.set_text("Listening")
+                    self.detail.set_text("Say one command. Press Escape to stop immediately.")
             elif text.startswith("{"):
                 try:
                     data = json.loads(text)
@@ -378,6 +445,18 @@ class Assistant(Gtk.Window):
         reader.read_line_async(GLib.PRIORITY_DEFAULT, None, self.line)
 
     def event(self, state, message):
+        if self.dictating:
+            if state == "Buffer":
+                buf = self.draft.get_buffer()
+                buf.set_text(message)
+                self.draft.scroll_to_iter(buf.get_end_iter(), 0, False, 0, 0)
+                return
+            self.paused = state == "Paused"
+            self.pause.set_label("Resume" if self.paused else "Pause")
+            self.state.set_text(state)
+            self.detail.set_text(message)
+            self.controls()
+            return
         if state == "Preview":
             self.state.set_text("Ready")
             self.detail.set_text(f"Preview · {message}\nNo actions applied.")
@@ -409,6 +488,8 @@ class Assistant(Gtk.Window):
         elif not self.checking and self.state.get_text() in ("Executing", "Speaking"):
             self.state.set_text("Ready")
         self.child = self.reader = None
+        self.dictating = self.paused = False
+        self.pause.set_label("Pause")
         self.stopping = self.checking = False
         self.controls()
         if self.closing:
@@ -418,6 +499,7 @@ class Assistant(Gtk.Window):
         if self.child and not self.stopping:
             self.stopping = True
             self.stop.set_sensitive(False)
+            self.pause.set_sensitive(False)
             self.detail.set_text("Stopping…")
             self.child.send_signal(signal.SIGTERM)
             self.timer = GLib.timeout_add(1200, self.force_stop)
