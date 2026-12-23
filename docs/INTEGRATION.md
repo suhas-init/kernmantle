@@ -1,89 +1,73 @@
-# Kernmantle 0.1 supervised beta candidate
+# Verification guide
 
-Branch `integration/beta-0.1` starts at main `e4b6d0868ae5c4dfaac0e499714bd2d4deb6dc0b`.
-Desktop `5ab38d663d3f5b071d2b2a0dc5f3276b04ff328c` merged first,
-then speech `05211260e97cadadae1a20a679cd56690ebc1cd1`.
-Checkpoint `9f2f2593ead55e1701dce217295b6c6ef5bdee31` built without merge conflicts.
+Start from a clean [Debian build](INSTALL.md) as a regular user. Run the
+[standard checks](../CONTRIBUTING.md#first-change) before the integration
+suite. Run audio and desktop fixtures one at a time. A loaded CPU can cause
+freshness timeouts. Investigate those failures without relaxing safety checks.
 
-The GTK3 shell starts the same Rust listener as the CLI. One per-user lock
-guards capture. Each listener loads one verified Zipformer model. The
-bounded microphone worker, eight-path decoder and stop-only retry come
-from Phase 4A. Only final commands reach KERN. Live actions need the prefix,
-app launches also need explicit permission, and both steps of a pair must
-pass preflight. Capture closes before spoken replies. UI preferences store
-no grants or speech. The CLI can display transcripts with explicit --show-text.
+## Coverage
 
-Recognition can omit “GNOME”. Files, GNOME Files and Nautilus now name
-only /usr/bin/nautilus. “Open file manager” requires exactly one installed
-approved manager. Use “open Thunar” or “open Dolphin” for those apps.
-No approximate matching or new recognition bias.
+| Check | What it exercises |
+| --- | --- |
+| `km demo` | Bundled model and speech clips without a microphone |
+| `scripts/smoke` | Private PulseAudio server, mute, recorder reuse and spoken stop |
+| `scripts/desktop-ui-test target/release/km` | GTK startup, grants, cancellation and worker lifecycle |
+| `scripts/dictation-test target/release/km` | Real Mousepad, synthetic speech, correction and undo |
+| `KM_TEST_GTK=1 scripts/dictation-test target/release/km` | GTK focus loss, resume, pause and cleanup |
+| `scripts/browser-smoke` | Disposable Firefox profile, loopback page and virtual microphone |
+| `scripts/cross-app-test target/release/km` | Granted selection, GTK confirmation, literal editor insertion and focus restoration |
+| `scripts/speech-bench negative` | Synthetic false activation regression |
 
-## Reproduce on Debian 13 amd64
+The integration fixtures use combinations of FFmpeg with Flite, PulseAudio
+server binaries and utilities, Xvfb, xauth, dbus-daemon, XFWM4, GTK3,
+AT-SPI, gir1.2-atspi-2.0, Mousepad and Firefox ESR. Install mate-calc, Thunar
+and espeak-ng for their optional checks. See [desktop](DESKTOP.md),
+[dictation](DICTATION.md) and [browser](BROWSER_APPS.md) for individual
+prerequisites. Use the default release build from the repository root.
+Firefox needs a host that permits its process sandbox to initialize.
 
-Use Rust 1.85.1, the prerequisites in [INSTALL.md](INSTALL.md) and
-desktop-file-utils. Runtime requires pulseaudio-utils and local PulseAudio
-or PipeWire Pulse. The optional GUI uses Python 3.11+, python3-gi and
-gir1.2-gtk-3.0. Add espeak-ng for replies and playerctl for media.
+## Additional Rust fixtures
+
+Use the matching test executable and isolated wrappers. Running every ignored
+test in a personal desktop session can affect real applications. The speech
+benchmark entry point requires a separate PCM protocol and is invoked by
+`scripts/speech-bench`.
 
 ```sh
-./scripts/setup
-cargo fetch --locked --target x86_64-unknown-linux-gnu
-cargo fmt --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo build --locked
-cargo build --release --locked
-cargo test --release --locked
-target/release/km demo
-./scripts/package
-./scripts/package --gui
-./scripts/desktop-package-test dist/kernmantle_0.1.0~alpha1_amd64.deb
-./scripts/desktop-package-test dist/kernmantle_0.1.0~alpha1+desktop1_amd64.deb
+bin=$(cargo test --locked --release --bin km --no-run --message-format=json | python3 -c 'import json,sys; print(next(m["executable"] for m in map(json.loads,sys.stdin) if m.get("executable") and m["target"]["name"]=="km"))')
+scripts/desktop-test "$bin"
+scripts/dictation-test target/release/km "$bin"
+KM_MODEL_DIR="$PWD/models/en-20230626" cargo test --release --locked --bin km speech::tests:: -- --ignored --test-threads=1
 ```
 
-The unsigned packages retain development version labels. Check the
-adjacent checksum and review contents before installing one variant with
-`sudo apt install ./dist/kernmantle_0.1.0~alpha1+desktop1_amd64.deb`.
-Run `km doctor` and `km gui`. Use preview first.
+## Package verification
 
-Run [desktop](DESKTOP.md) and [GUI](UI.md) isolation scripts, smoke and
-benchmarks sequentially. For ignored speech tests only, run
-`KM_MODEL_DIR="$PWD/models/en-20230626" cargo test --locked --release --bin km speech:: -- --ignored --test-threads=1`.
-Do not run the entire ignored suite on a personal desktop.
+```sh
+scripts/package
+scripts/package --gui
+for file in dist/kernmantle_0.2.0~beta.1*_amd64.deb; do
+    scripts/desktop-package-test "$file" || exit 1
+done
+```
 
-## Validation on Debian 13 amd64, four CPU quota cores
+The harness verifies checksums, metadata, bundled files and registration,
+then runs the extracted program without installing it. It checks the GUI
+when present. A real apt install, upgrade and removal on a disposable Debian
+machine provide additional coverage.
 
-Code checkpoint `2f9650c` includes the Files resolution and GUI interruption fixes.
-Formatting, strict Clippy, debug and release builds passed. Each profile
-passed 34 default tests. The offline demo, doctor, desktop diagnostics and
-inventory ran locally. Private PulseAudio smoke verified mute and stop
-on three consecutive runs. Xvfb verified real MATE Calculator arithmetic,
-GTK denial cases and XFWM window state with Mousepad. GUI checks covered
-preview isolation, live mute, app denial, a verified 40% to 45% volume
-change and eSpeak sink playback with no recorder. Stop, SIGINT and close
-released capture in 388, 222 and 229 ms with zero net descriptor growth.
-One GUI run reached an accessible window in 559 ms with 43784 KiB idle RSS.
+## Before wider distribution
 
-All five ignored tests passed separately. Synthetic speech matched 26/48
-development transcripts and rejected 16 distractors. The desktop split
-produced 13/18 correct plans (12 exact transcripts), five refusals and
-zero wrong actions. The GNOME omission reproduced and resolved to Files.
-All eight unsupported requests were refused. Fresh audio produced 10/24
-correct plans and no wrong actions. Only 2/4 stop requests matched there.
-The offline split does not exercise live stop-only retry. The private X
-server logged an XIO message at teardown after GUI checks passed.
-
-Both unsigned packages passed checksum, dependency, permission and
-extracted demo checks. Each contained one three-file ONNX model set and
-the exact release executable. The GTK script matched source and the menu
-entry passed desktop-file-validate. The extracted GUI repeated the private
-audio checks including eSpeak and released capture with no descriptor
-growth. No autostart or maintainer script was present.
-
-## Limits
-
-Use Stop, Escape or Ctrl+C if recognition misses cancellation. Slow hosts
-can still trip freshness checks. Physical microphones, diverse speakers,
-GNOME Wayland and real PipeWire need supervised validation. Global Wayland
-window control remains unsupported. No human accuracy, release signing,
-host installation or public distribution is claimed. Verify the extracted
-packages as above and repeat live checks on target hardware before release.
+- Verify package provenance and third-party notices. Test the menu launcher
+  and temporary extension in a fresh profile.
+- On physical Debian hardware, check the default source and test preview in
+  quiet and noisy rooms with multiple consenting speakers. Count missed
+  commands, wrong actions and false activations separately. Use synthetic
+  phrases and share only aggregate results.
+- Check “mute” versus “unmute”, incomplete commands, negation, removal of
+  permissions and cancellation before, during and after speech. Confirm
+  the microphone indicator clears after manual stop and on worker exit.
+- Verify X11 target identity, stale document refusal and selection changes.
+  On Wayland verify draft preview and refusal of unsupported operations.
+- Keep the [early measurements](VALIDATION.md) and [speech study](SPEECH.md)
+  separate from results on the current build. Virtual audio cannot establish
+  real-world accuracy or microphone compatibility.

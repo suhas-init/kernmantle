@@ -17,10 +17,19 @@ test ! -e "$root/usr/lib/systemd"
 km="$root/usr/bin/km"
 docs="$root/usr/share/doc/kernmantle"
 test -x "$km"
-for file in copyright rust-licenses.txt onnxruntime.txt kissfft.txt kaldifst.txt INSTALL.md UI.md DESKTOP.md; do
+for file in copyright NOTICE LICENSE rust-licenses.txt docs/licenses/onnxruntime.txt \
+    docs/licenses/kissfft.txt docs/licenses/kaldifst.txt docs/INSTALL.md docs/UI.md \
+    docs/DESKTOP.md docs/DICTATION.md docs/BROWSER_APPS.md docs/CROSS_APP.md; do
     test -s "$docs/$file"
 done
 test -s "$root/usr/share/kernmantle/en/README.md"
+test -x "$root/usr/bin/km-firefox"
+gzip -t "$root/usr/share/man/man1/km.1.gz"
+diff -r "$(dirname "$0")/../browser/firefox" "$root/usr/share/kernmantle/firefox"
+python3 "$(dirname "$0")/../tests/registration.py" "$km"
+expected=$("$km" --version | sed -e 's/^km //' -e 's/-/~/')
+test -e "$root/usr/share/applications/kernmantle.desktop" && expected=$expected+desktop1
+test "$(dpkg-deb -f "$deb" Version)" = "$expected"
 unset KM_MODEL_DIR
 "$km" demo
 "$km" status memory

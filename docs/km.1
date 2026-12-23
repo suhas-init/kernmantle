@@ -1,0 +1,71 @@
+.TH KM 1 "Kernmantle 0.2" "Kernmantle" "User Commands"
+.SH NAME
+km \- offline English voice control and dictation for Linux
+.SH SYNOPSIS
+.B km
+.I command
+.RI [ options ]
+.br
+.B km-firefox
+.RB [ \-\-remove ]
+.SH DESCRIPTION
+Kernmantle processes speech locally in the foreground.
+Preview is the default. Live spoken actions require the prefix
+\(lqcomputer\(rq, which anyone nearby can say.
+.SH COMMANDS
+.TP
+.B demo
+Decode three synthetic clips without a microphone or desktop actions.
+.TP
+.BI preview " command"
+Parse a quoted command without executing it.
+.TP
+.B gui
+Open the optional GTK interface.
+.TP
+.B doctor
+Check the local model and microphone environment.
+Use \fB\-\-desktop\fR or \fB\-\-json\fR for desktop capabilities alone.
+.TP
+.B listen
+Preview microphone commands. Use \fB\-\-once\fR for a single turn.
+.TP
+.B dictate
+Preview an in-memory draft. To edit a single focused Mousepad document on
+X11, use \fB\-\-apply \-\-app mousepad\fR with the caret at the end.
+.TP
+.B notes
+Keep an in-memory voice note. Use \fB\-\-speak\fR for local readback.
+.TP
+.B commands
+List supported phrases. Run \fBkm \-\-help\fR for additional commands.
+.SH LISTEN OPTIONS
+.TP
+.B \-\-apply
+Permit live actions including volume and media controls.
+.TP
+.B \-\-apps
+Allow approved launches and supported window operations.
+.TP
+.B \-\-web
+Allow Firefox control through the separately registered extension.
+Web searches also require \fB\-\-search\fR and explicit review.
+.TP
+.B \-\-write
+Allow direct writing in Mousepad. Check the target first.
+.TP
+.B \-\-show\-text
+Print recognized text. Terminal scrollback may retain it.
+.SH FIREFOX
+Run \fBkm-firefox\fR as the desktop user and load the printed manifest as
+a temporary Firefox add-on. Use \fBkm-firefox \-\-remove\fR before uninstalling.
+.SH SAFETY
+Press Ctrl+C in the terminal or Escape in the focused GTK window to stop.
+Speech recognition can miss cancellation. Dispatched actions may finish.
+Launched apps, searches and websites can use the network.
+.SH FILES
+.I /usr/share/doc/kernmantle/docs/
+contains usage guides and dependency notices.
+.br
+.I /usr/share/kernmantle/en/
+contains the English model. KM_MODEL_DIR overrides this path.

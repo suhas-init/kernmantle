@@ -1,0 +1,19 @@
+name: Feature request
+description: Suggest a Linux workflow, accessibility improvement or integration.
+body:
+  - type: textarea
+    id: task
+    attributes:
+      label: What would you like to do?
+      description: Describe the desktop, application and a sample command using fictional data.
+    validations:
+      required: true
+  - type: textarea
+    id: safeguards
+    attributes:
+      label: Permissions and safety
+      description: When should Kernmantle ask for confirmation, refuse, or stop?
+  - type: textarea
+    id: alternative
+    attributes:
+      label: Current workaround

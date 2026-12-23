@@ -1,128 +1,82 @@
-# <img src="assets/kernmantle.svg" width="44" alt=""> Kernmantle
+<p align="center">
+  <img src="assets/kernmantle.svg" width="112" height="112" alt="Kernmantle woven K">
+</p>
+<h1 align="center">Kernmantle</h1>
+<p align="center"><strong>Offline voice control and dictation for Debian Linux</strong></p>
+<p align="center">
+  <a href="docs/INSTALL.md">Install</a> ·
+  <a href="docs/UI.md">Desktop guide</a> ·
+  <a href="docs/ARCHITECTURE.md">Architecture</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
 
-**Offline voice commands for Debian.** Ask for the time, control volume, pause a
-player or open an approved application. The English speech recognizer runs on
-your CPU. There is no account, model server, screen capture or background service.
+Say **“Computer, open Firefox”**, navigate a page, then dictate a note.
+Kernmantle runs English speech recognition on your CPU. You choose when
+the microphone opens and which actions a session can take. Preview is the
+default. There is no account, background service or cloud speech API.
 
-**0.1.0 alpha · Debian 13 amd64.** This is a supervised developer preview.
-Only use live mode where accidental audio commands are acceptable.
+**Beta · Debian 13 · x86-64** — Recognition can miss or mishear commands.
+Start with preview and keep a manual stop within reach.
 
-## Desktop preview
+## Try it without a microphone
 
-Follow the [Debian build and installation guide](docs/INSTALL.md) for the
-desktop package. Launch **Kernmantle** from the application menu or run
-`km gui`. Start in preview mode and try **“Computer, what time is it?”**
-
-Voice cancellation can miss “stop listening”. Keep **Stop** or **Esc** handy
-in the window, or use **Ctrl+C** in the CLI. Physical microphone and GNOME
-Wayland testing are still pending. See the [interface guide](docs/UI.md)
-and [integration results](docs/INTEGRATION.md).
-
-## Try the CLI demo
-
-With the CLI development package in the current directory, check the file against
-the supplied checksum. You can try it without root or a permanent installation.
-
-```sh
-sha256sum -c kernmantle_0.1.0~alpha1_amd64.deb.sha256
-dpkg-deb -x kernmantle_0.1.0~alpha1_amd64.deb ./km-preview
-./km-preview/usr/bin/km demo
-```
-
-The demo decodes three embedded synthetic WAV clips with the real recognizer.
-It checks the words, previews the commands and exits. No microphone or
-desktop session is needed. If you choose to install the unsigned local build,
-inspect it first. The checksum detects corruption, not publisher identity.
+After [installing the desktop package or building from source](docs/INSTALL.md),
+run these commands as your normal user. From a checkout, replace `km` with
+`./target/release/km`.
 
 ```sh
-sudo apt install ./kernmantle_0.1.0~alpha1_amd64.deb
+km demo
+km preview "Computer, could you open Firefox for me?"
 km doctor
-km listen --once --show-text
 ```
 
-Wait for **Listening**. Say **“Computer, what time is it?”** and pause.
-The default is a preview. The optional `--show-text` prints the transcript
-to your terminal, which can retain scrollback.
+The demo decodes three bundled speech samples. The second command should
+print `Preview · open firefox` and leave your desktop unchanged.
+Run `km gui` in the desktop build or `km listen --once` in a terminal.
+Wait for **Listening**, then say **“Computer, what time is it?”**
 
-## Go live
+## What you can do
 
-Run as your normal desktop user. Use the default microphone in a quiet room
-with PipeWire's PulseAudio compatibility service or a local PulseAudio server.
-Try the clock first. Add permissions as needed.
+| Task | Example | Requirements for live use |
+| --- | --- | --- |
+| Check [system status](docs/DESKTOP.md) | “Computer, battery” | `km listen --apply` |
+| Control output and media | “Computer, volume down” | PulseAudio or PipeWire Pulse, playerctl for media |
+| [Launch and switch apps](docs/BROWSER_APPS.md) | “Computer, switch to Firefox” | Add `--apps`. Window control requires local X11 |
+| [Navigate Firefox](docs/BROWSER_APPS.md#firefox-setup) | “Computer, show numbers” | Add `--web`, register the bridge and grant page access |
+| [Dictate and revise](docs/DICTATION.md) | “Dear team comma new paragraph” | `km dictate` previews. Direct writing requires explicit permission and Mousepad on X11 |
+| [Move selected text](docs/CROSS_APP.md) | “Computer, copy the selected text to Mousepad” | Firefox grant, writing permission and GTK review |
+| [Keep a voice note](docs/CROSS_APP.md#notes-and-readback) | `km notes --speak` | In-memory note, eSpeak NG for readback |
 
-```sh
-km listen --apply --once --speak
-km listen --apply --apps --speak
-```
+Run `km commands` for supported phrases and `km apps` to check installed
+targets. The parser accepts a bounded vocabulary. It never runs spoken shell
+commands. Firefox support uses a temporary extension that must be loaded
+again after restart. Use draft preview on Wayland.
 
-The second command starts a five-minute session. Wait for **Listening** before
-each utterance. Between turns, capture stays open and audio is discarded.
-With `--speak`, capture closes for replies. Speak the prefix and command together. A pause of around
-520 ms can end the request. **Ctrl+C** interrupts the session. **“Stop
-listening”** ends it when the microphone is active and the phrase is recognized.
+## Control and privacy
 
-| Try saying | What happens with `--apply` |
-| --- | --- |
-| Computer, what time is it? | Report the local time |
-| Computer, what day is it? | Report the date |
-| Computer, volume up | Raise each output channel by five percentage points, capped at 100% |
-| Computer, mute | Mute the default output and verify the result |
-| Computer, pause music | Pause a single active MPRIS player |
-| Computer, open files | Launch an approved file manager with `--apps` |
-| Computer, open calculator and volume down | Request a launch, then lower volume with `--apps` |
+- **Stop manually** with Ctrl+C in the terminal or **Stop** / Escape in the
+  focused GTK window. “Stop listening” can be missed. Already dispatched
+  actions may finish.
+- **Limit permissions.** Start with `km listen --once --apply` for a single
+  live turn. Anyone in earshot or a recording can say “computer”. This
+  prefix provides no speaker authentication.
+- **Keep speech local.** Setup downloads verified build inputs. Recognition
+  then works offline. Kernmantle does not save microphone audio or send
+  transcripts to a speech service. Displayed text, editor contents and
+  terminal history can persist outside Kernmantle.
+- **Review outgoing data.** Apps and websites can use the network. Web
+  searches need `--web --search` and explicit review in Firefox. Page text
+  and dictated prose stay separate from executable commands.
 
-`km commands` lists supported phrases. `km wav FILE.wav [--show-text]` previews
-one 16 kHz mono signed PCM16 utterance up to 12 seconds. Playback cannot
-authorize actions. The word “computer” is a command prefix, **not speaker
-authentication**. Nearby people and recordings can issue commands. Preview
-mode is the safest way to check recognition. Never use this build as an
-emergency stop or for unattended control.
+## Get involved
 
-## Build from source
+Start with the [contributor guide](CONTRIBUTING.md), [test matrix](docs/INTEGRATION.md)
+and [security policy](SECURITY.md). Help with real microphones, English
+accents, accessible GTK workflows and Debian desktop compatibility is especially
+welcome. Next priorities include more reliable cancellation, signed Firefox
+distribution and additional editors with verifiable focus and document state.
 
-Use Rust 1.85+ and Cargo on Debian 13 amd64. The native recognizer distribution
-targets x86_64 GNU/Linux. Python 3 is only used in packaging and live testing.
-
-```sh
-sudo apt install cargo rustc build-essential curl ca-certificates bzip2 pkg-config pulseaudio-utils playerctl espeak-ng
-./scripts/setup
-cargo build --release --locked
-./target/release/km demo
-./target/release/km doctor
-./target/release/km listen --once
-```
-
-Setup fetches two pinned archives from GitHub (about 320 MiB combined),
-checks SHA-256 and extracts just the required files. Cargo obtains locked crates.
-For offline rebuilds retain `.cache/`, `models/` and Cargo's cache.
-The runtime never fetches missing files. The model directory can be specified
-with `KM_MODEL_DIR`. Model file hashes must match the bundled English model.
-
-### Verify and package
-
-```sh
-cargo test --release --locked
-./scripts/package
-```
-
-The local `.deb` and checksum appear under `dist/`. The optional
-`./scripts/smoke` needs Python 3 and the PulseAudio server binaries on an
-isolated test system. It creates a private virtual microphone and output.
-It does not need access to your physical devices. Avoid replacing a working
-PipeWire setup just to install a test server.
-
-## Troubleshooting
-
-- **No audio** — Check `pactl info` and `pactl get-default-source` in the same
-  desktop session. Select a microphone instead of a monitor and unmute it.
-- **Wrong words** — Try `km listen --once --show-text` and speak the complete
-  short phrase. English recognition varies with voice, noise and timing.
-- **No player** — `playerctl --list-all` must report exactly one MPRIS player.
-- **No speech output** — Check `espeak-ng` and the output volume. Muting
-  your speakers also silences spoken replies.
-- **Missing app** — `km doctor` shows the supported binaries it found. A launch
-  request does not establish that a window appeared.
-
-Read the [architecture](docs/ARCHITECTURE.md), [test evidence](docs/VALIDATION.md)
-and [dependency notes](docs/THIRD_PARTY.md). Kernmantle source is licensed
-under [Apache-2.0](LICENSE).
+Kernmantle is licensed under [Apache-2.0](LICENSE).
+See [NOTICE](NOTICE) and [third-party materials](docs/THIRD_PARTY.md) for
+model, audio and dependency attribution.

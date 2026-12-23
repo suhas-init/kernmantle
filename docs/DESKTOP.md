@@ -10,10 +10,9 @@ There is no rollback. Device and service state can change after preflight.
 Helper calls have a three-second timeout each. A step may need several calls.
 
 Preview remains the default. Live launches require `listen --apply --apps`.
-The two-step limit and different-kind rule remain, with one exact exception,
-`computer open Firefox and calculator`. Examples include `computer open files
-and tell me the time` and `computer pause music and mute audio`. New phrases
-have no speech accuracy guarantee. No desktop content enters the parser.
+See [application and browser workflows](BROWSER_APPS.md) for supported
+pairs and [cross-application commands](CROSS_APP.md) for context and
+switching. An application name or window title alone supplies no authority.
 
 * `km apps [--json]` rebuilds a sorted inventory on demand. It follows
   [desktop entry IDs and precedence](https://specifications.freedesktop.org/desktop-entry-spec/latest/),
@@ -23,7 +22,7 @@ have no speech accuracy guarantee. No desktop content enters the parser.
   discards the inventory. This is a metadata subset, not a menu implementation.
   Duplicate names remain distinct by ID. No entry, Exec, alias from disk or
   visible name grants launch authority. Only exact built-in phrases resolve
-  to fixed executable priorities in `mantle::app_path`. No dictated arguments.
+  to fixed executable priorities in the [application registry](../src/desktop/app_registry.rs). No dictated arguments.
   Installed targets are separate from the inventory. Lookups use filesystem
   metadata on demand. Direct launches report process verification when the executable inode matches. Wrappers report dispatch only. Neither proves window readiness.
 * `km status KEY` accepts battery, memory, disk, cpu, uptime, volume or network.
@@ -47,11 +46,10 @@ have no speech accuracy guarantee. No desktop content enters the parser.
 On X11 try `km window list --app mousepad` and
 `km window maximize --app mousepad --apps --apply`. Other verbs are
 `restore` (unmaximize), `minimize` and `focus` (also request activation
-after minimization). The other target is `calculator` (MATE, normally
-fixed-size). The driver uses server-side XRes PID, /proc executable,
+after minimization). See [supported applications](BROWSER_APPS.md#applications).
+The driver uses server-side XRes PID, /proc executable,
 EWMH type and state, never titles or client-provided PID. It rechecks
-identity and reads back state. Requests are advisory. No close, key
-injection, auto-reuse or launch-and-maximize sequence.
+identity and reads back state. Requests are advisory. The driver does not close windows or inject keystrokes.
 
 ## Calculator
 
@@ -83,12 +81,8 @@ X11 provide no atomic check-and-act transaction. Avoid concurrent input.
 
 ## Build and validation
 
-Use Debian 13 amd64, Rust 1.85.1 and the base build prerequisites. No new
-system development headers. Phase 3B added zbus, async-io, futures-lite,
-x11rb, x11rb-protocol, rustix and serde_json. Phase 4B changed build.rs to
-group the existing pinned archives after Rust linker inputs, fixing the
-debug profile without another speech runtime. See [UI](UI.md) and
-[installation](INSTALL.md) for the optional native interface and packages.
+Use [Debian 13 amd64 and Rust 1.85+](INSTALL.md). The linker groups
+the pinned native archives after Rust linker inputs for debug and release.
 
 Optional Debian test/runtime packages include dbus-daemon, at-spi2-core,
 xvfb, xauth, python3-gi, gir1.2-gtk-3.0, mate-calc, mousepad, xfwm4,
@@ -115,17 +109,10 @@ Use the isolation script for GUI tests. Do not run all ignored tests
 against a personal session. It creates a temporary home, Xvfb and D-Bus,
 runs a GTK fixture and conditionally runs native checks if installed.
 The test harness pins the spawned executable and checks its PID. The
-production calculator path is fixed. Temporary Debian packages were
-extracted outside the checkout for testing here.
+production calculator path is fixed. See the [verification guide](INTEGRATION.md)
+for the other fixtures.
 
-On this host 26 default tests passed in each profile. All three ignored tests passed
-separately. Real GTK and MATE Calculator both verified 2+2=4 and refused
-a repeat on nonempty output. Fixture cases also denied password, disabled,
-duplicate and replaced controls. Real Mousepad under XFWM verified
-maximize, restore, minimize and focus. Flite returned 15/48 exact and
-rejected 16 distractors. The private PulseAudio smoke test verified mute
-and stop on its own. A concurrent run hit the stale microphone guard.
-No physical microphone, personal desktop, voice app launch or portal grant was tested.
+## Historical performance
 
 Phase 3B warm release measurements on four CPU quota cores, 11-process medians
 including startup, were 7.81 ms for 53 desktop entries, 4.04 ms for headless
@@ -134,17 +121,3 @@ doctor JSON, 2.82–3.62 ms for non-audio system queries except CPU at
 and 0.814 µs for Firefox path lookup. Peak demo RSS was 158676 KiB versus
 157648 KiB on the base revision, a single-run comparison, not an idle
 measurement. No background daemon or persistent cache.
-
-## Integration
-
-Integrate this branch with the speech work in the primary checkout. Keep
-the existing model checks and streaming API. Speech documentation at
-d794b55 retains the same model and interfaces. Preserve the first-frame
-`Listening ·` signal from Capture::listen for the GUI and all KERN prefix
-and permission checks. Keep the linker ordering in build.rs, desktop branch
-Cargo dependencies, optional package files and one-turn worker flags.
-Run the locked builds and tests in both profiles. Run the isolated GUI,
-audio and speech checks sequentially. Filter ignored speech tests by name
-so the private desktop fixtures run only through their isolation script.
-No shared undo history is kept. PulseAudio and EWMH lack atomic conditional
-restore here, so undo could overwrite a separate manual change.

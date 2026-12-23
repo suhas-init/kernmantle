@@ -1,20 +1,23 @@
 #!/bin/sh
-# Personal, unsigned development build for Debian 13 amd64.
+# Unsigned local build for Debian 13 amd64.
 set -eu
 umask 022
 cd "$(dirname "$0")/.."
-version=0.1.0~alpha1
+variant=
 gui_deps=
 case "$#" in
     0) ;;
     1) [ "$1" = --gui ] || { echo "usage: scripts/package [--gui]" >&2; exit 2; }
        desktop-file-validate src/ui/kernmantle.desktop
-       version=${version}+desktop1
-       gui_deps=", python3 (>= 3.11), python3-gi, gir1.2-gtk-3.0"
+       variant=+desktop1
+       gui_deps=", python3-gi, gir1.2-gtk-3.0, librsvg2-common"
        ;;
     *) echo "usage: scripts/package [--gui]" >&2; exit 2 ;;
 esac
 cargo build --locked --release --offline
+# A Debian prerelease must sort before its corresponding stable release.
+version=$(target/release/km --version | sed -e 's/^km //' -e 's/-/~/')$variant
+dpkg --validate-version "$version"
 mkdir -p dist
 root=$(mktemp -d dist/build.XXXXXX)
 trap 'rm -rf "$root"' EXIT
@@ -23,6 +26,15 @@ model="$root/usr/share/kernmantle/en"
 docs="$root/usr/share/doc/kernmantle"
 install -d "$root/DEBIAN" "$root/usr/bin" "$model" "$docs"
 install -m755 target/release/km "$root/usr/bin/"
+install -m755 scripts/browser-install "$root/usr/bin/km-firefox"
+cmp assets/kernmantle.svg browser/firefox/kernmantle.svg
+extension="$root/usr/share/kernmantle/firefox"
+install -d "$extension"
+for file in kernmantle.svg manifest.json background.js page.js semantic.js review.html review.js; do
+    install -m644 "browser/firefox/$file" "$extension/"
+done
+install -Dm644 docs/km.1 "$root/usr/share/man/man1/km.1"
+gzip -n -9 "$root/usr/share/man/man1/km.1"
 if [ -n "$gui_deps" ]; then
     install -Dm644 src/ui/kernmantle.py "$root/usr/share/kernmantle/kernmantle.py"
     install -Dm644 src/ui/kernmantle.desktop "$root/usr/share/applications/kernmantle.desktop"
@@ -35,8 +47,12 @@ for f in encoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx \
          tokens.txt bpe.vocab README.md; do
     install -m644 "models/en-20230626/$f" "$model/"
 done
-install -m644 LICENSE README.md docs/*.md docs/licenses/*.txt "$docs/"
-cat docs/THIRD_PARTY.md LICENSE > "$docs/copyright"
+install -m644 LICENSE README.md CHANGELOG.md CODE_OF_CONDUCT.md SECURITY.md CONTRIBUTING.md NOTICE "$docs/"
+install -d "$docs/docs/licenses"
+install -m644 docs/*.md "$docs/docs/"
+install -m644 docs/licenses/*.txt "$docs/docs/licenses/"
+install -Dm644 assets/kernmantle.svg "$docs/assets/kernmantle.svg"
+cat NOTICE docs/THIRD_PARTY.md LICENSE > "$docs/copyright"
 scripts/rust-licenses > "$docs/rust-licenses.txt"
 for crate in sherpa-onnx zbus x11rb rustix; do
     grep -q "^$crate v" "$docs/rust-licenses.txt"
@@ -49,11 +65,12 @@ Maintainer: Kernmantle contributors <noreply@users.noreply.github.com>
 Section: utils
 Priority: optional
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
-Depends: libc6 (>= 2.39), libstdc++6 (>= 12), libgcc-s1, pulseaudio-utils$gui_deps
-Recommends: playerctl, espeak-ng, at-spi2-core, mousepad
+Depends: libc6 (>= 2.39), libstdc++6 (>= 12), libgcc-s1, pulseaudio-utils, python3 (>= 3.11)$gui_deps
+Homepage: https://github.com/suhas-init/kernmantle
+Suggests: playerctl, espeak-ng, at-spi2-core, mousepad, firefox-esr, python3-gi, gir1.2-gtk-3.0
 Description: Offline English voice commands for the Linux desktop
  Foreground voice assistant with a local English model, preview mode,
- explicit desktop permissions and no autostart. Development preview.
+ explicit desktop permissions, dictation and optional Firefox controls.
 CONTROL
 unset KM_MODEL_DIR
 "$root/usr/bin/km" demo

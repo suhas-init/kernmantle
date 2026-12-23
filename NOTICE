@@ -1,0 +1,11 @@
+Kernmantle
+Copyright Kernmantle contributors
+
+Kernmantle uses the sherpa-onnx speech toolkit and an English streaming
+Zipformer model trained on LibriSpeech. The vocabulary in assets/bpe.vocab
+was converted from the model's SentencePiece data. The demonstration
+recordings use CMU Flite synthetic voices.
+
+See docs/THIRD_PARTY.md for origins and license information, docs/licenses/
+for native dependency notices and the Debian package's rust-licenses.txt
+for the bundled Rust dependencies.

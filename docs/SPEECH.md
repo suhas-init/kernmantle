@@ -1,16 +1,16 @@
-# Speech engineering · Phase 3A
+# Speech recognition experiments
 
-Use the existing Rust 1.85+ build, `./scripts/setup` and Debian amd64 CPU
-runtime. No dependency, packaging, CLI or KERN changes. Keep the five
-SHA-256 checks and the release pins in setup. See [third-party notes](THIRD_PARTY.md)
-for provenance. The local model README declares Apache-2.0.
+These historical Phase 3A measurements use the streaming English model on
+Debian amd64. The current capture path adds 400 ms pre-roll, separate
+decoding and cancellation recovery. See the [architecture](ARCHITECTURE.md)
+and [verification guide](INTEGRATION.md) for the current build.
 
 ## Changes
 
 Keep sherpa-onnx 1.13.4 and the streaming English 2023-06-26 Zipformer2
 (int8 encoder and joiner, float decoder). This preserves the existing
 memory footprint and streaming interface. Earlier smaller and CTC candidates
-had prefix or latency problems (see ARCHITECTURE.md). No other model was
+had prefix or latency problems. No other model was
 benchmarked here. Input stays 16 kHz mono PCM16 divided by 32768, with
 80-bin features. Pulse handles device resampling. WAVs at other rates fail.
 Avoid automatic gain that also boosts noise.
@@ -45,7 +45,7 @@ PulseAudio server, modules and utilities, plus ps for timing.
 ```sh
 cargo build --release --locked
 export KM_MODEL_DIR="$PWD/models/en-20230626"
-cargo test --release --locked --bin km -- --ignored --nocapture
+cargo test --release --locked --bin km speech::tests:: -- --ignored --test-threads=1 --nocapture
 ./target/release/km demo
 scripts/speech-bench dev
 scripts/speech-bench negative
@@ -131,9 +131,7 @@ stale cutoff and bounded channel. Do not replay old audio on slow hosts.
 
 ## Integration and limits
 
-Merge only the speech changes through normal review. No caller adaptation
-is required. The integration owner should update the gate and decoder
-description in ARCHITECTURE.md and keep preview as default. Never infer
+Never infer
 authorization from a context score or execute partials. Use Ctrl+C if voice
 cancellation fails. A long pause can still split a clause. Recorded or
 background speech can trigger actions and zero observed negative permits

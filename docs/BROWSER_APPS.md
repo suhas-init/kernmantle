@@ -1,8 +1,7 @@
 # Browser and application control
 
-Use the Debian 13 amd64 setup in [INTEGRATION.md](INTEGRATION.md) and
-[SPEECH.md](SPEECH.md). Run the following from the checkout with the release
-binary on PATH. The extension and host registration are optional.
+Follow the [installation guide](INSTALL.md) and put the release binary on
+your PATH. The extension and host registration are optional.
 
 ```sh
 km apps
@@ -54,12 +53,15 @@ Apps can contact their own services on startup.
 Use a native Linux Firefox or Firefox ESR 128+ installation, Python 3 for
 registration, and the same km executable for the host, CLI and GTK.
 
-1. Run `scripts/browser-install "$PWD/target/release/km"`. This creates
+1. Run `km-firefox` as the desktop user. From source, use
+   `scripts/browser-install "$PWD/target/release/km"`. This creates
    `~/.mozilla/native-messaging-hosts/org.kernmantle.browser.json` for
    `browser@kernmantle.local`. Review an existing conflicting manifest
    manually. The installer refuses to overwrite it.
 2. In Firefox open `about:debugging#/runtime/this-firefox`, choose **Load
-   Temporary Add-on** and select `browser/firefox/manifest.json`. Pin the
+   Temporary Add-on** and select the printed path. The package uses
+   `/usr/share/kernmantle/firefox/manifest.json`. A source checkout uses
+   `browser/firefox/manifest.json`. Pin the
    Kernmantle button. This development install expires on restart. Persistent
    distribution requires a signed extension with the same ID. No signed XPI
    is provided here.
@@ -68,7 +70,9 @@ registration, and the same km executable for the host, CLI and GTK.
    An **!** badge means the host disconnected. Check registration, click
    the button to reconnect, or reload the extension after replacing km.
    Sandboxed Firefox packages may lack native-host access.
-4. Remove the temporary extension and its registration file to uninstall.
+4. Remove the temporary extension and run `km-firefox --remove` to unregister.
+   From source, use `scripts/browser-install --remove "$PWD/target/release/km"`.
+   Only a matching registration is removed.
 
 Firefox owns the native host lifetime. The registry restricts its extension
 ID. Local Linux peers must have the same UID and km executable inode.
@@ -205,18 +209,11 @@ Cold launch needs the registration and an extension that loads at startup.
 Readiness is bounded to four seconds for the bridge and about two seconds
 for X11. A later failure leaves earlier effects in place and reports progress.
 
-Agent 2 should extend `intent::plan` with typed actions, preserving
-`kern::decide` as the activation and authorization boundary. Route single-use
-permits through `mantle::plan`. Check every step before dispatch and
-recheck actual targets at execution. Keep free text out of executable names,
-arguments, general browser messages and UI logs.
-
-For Agent B, keep browser parsing in `src/intent/browser.rs` and page
-capabilities in `desktop::browser::Page`. Preserve the browser CLI allowlist,
-web-only cancellation cleanup, and `mantle::speak` standard-input transport
-when merging the shared files. Keep page replies out of dictation,
-contextual history and follow-up commands. Reserve “read the selected text”
-for the explicitly granted Firefox context.
+Browser requests pass through `intent::plan`, `kern::decide` and
+`mantle::plan`. Keep page capabilities scoped to `desktop::browser::Page`.
+The transfer path requires [separate review](CROSS_APP.md). Keep page text
+out of command history, arguments and UI logs. Speech output accepts text
+through standard input.
 
 Run `cargo test --locked --release` and `node tests/browser.js` for the
 Rust suite and simulated extension guard cases. `scripts/browser-smoke`
@@ -231,7 +228,7 @@ a fixture update.
 
 ### Beta verification
 
-The Phase 5A.2 Firefox ESR test refused access before the toolbar grant.
+The Firefox ESR fixture refused access before the toolbar grant.
 Synthetic “computer show numbers” through private PulseAudio and offline
 speech recognition displayed five badges. Typed checks covered local
 fragment navigation, changed links, Escape, duplicate labels, heading

@@ -22,6 +22,9 @@ and optional speech. A per-UID Linux abstract socket excludes other km
 listeners. The parent pipe cancels on disconnect. Stop sends SIGTERM with
 a 1.2-second worker exit fallback. No session survives by design.
 
+See [dictation](DICTATION.md) for starting a draft or granting Mousepad writing
+access and [Firefox setup](BROWSER_APPS.md#firefox-setup) for browser permissions.
+
 Settings use $XDG_CONFIG_HOME/kernmantle/config.toml or
 ~/.config/kernmantle/config.toml. Version 1 contains only spoken_feedback
 (default false) and show_guide (default true). Save replaces a private 0600
@@ -36,7 +39,7 @@ and the desktop runtime packages in INSTALL.md. Run as a normal user.
 
 ```sh
 scripts/desktop-ui-test
-scripts/desktop-package-test dist/kernmantle_0.1.0~alpha1+desktop1_amd64.deb
+scripts/desktop-package-test dist/kernmantle_0.2.0~beta.1+desktop1_amd64.deb
 ```
 
 The harness starts private Xvfb, D-Bus and virtual audio. It launches the

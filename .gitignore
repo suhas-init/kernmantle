@@ -10,3 +10,9 @@
 .env.*
 *.log
 !assets/demo-*.wav
+__pycache__/
+*.py[cod]
+.venv/
+*.deb.sha256
+*~
+.DS_Store

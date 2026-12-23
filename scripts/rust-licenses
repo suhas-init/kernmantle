@@ -19,7 +19,15 @@ for package in packages:
         continue
     print(name, package["license"], package["repository"], sep=" · ")
     folder = Path(package["manifest_path"]).parent
+    included = False
     for pattern in ("LICENSE*", "LICENCE*", "COPYING*", "NOTICE*"):
         for file in sorted(folder.glob(pattern)):
             if file.is_file():
                 print(file.read_text())
+                included = True
+    if not included:
+        if name == "hound v3.5.1" and package["license"] == "Apache-2.0":
+            # The published crate declares Apache-2.0 but omits its license file.
+            print("See the Apache License 2.0 in the adjacent LICENSE file.")
+        else:
+            raise SystemExit(f"No license text found for {name}")

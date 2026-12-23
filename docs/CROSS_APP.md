@@ -1,9 +1,6 @@
 # Cross-application commands
 
-This integration combines dictation `85c16362fc76d12e9b127b1744389570a8f4c80f`
-with the Firefox semantic bridge `21af2df5b6f459b0fdf14aad2eacdbb884761670`
-on `integration/intelligence-0.2`. The common base is
-`4fc4d0c2d2c166f92b85ef5b1a0d6b2280141d51`. Use the host, extension and
+Use the host, extension and
 GTK files from the same checkout. Reload the temporary extension after
 updating. The older feedback-only protocol cannot authorize transfers.
 
@@ -119,7 +116,7 @@ services remain outside Kernmantle's privacy boundary.
 
 ## Isolated reproduction
 
-Use Debian amd64, [source setup](INTEGRATION.md), Firefox ESR, Node,
+Use Debian amd64, [source setup](INSTALL.md), Firefox ESR, Node,
 Mousepad, GTK3, AT-SPI, `gir1.2-atspi-2.0`, XFWM4, Xvfb, xauth, dbus-daemon,
 PulseAudio, pulseaudio-utils and FFmpeg with Flite. Install Thunar and
 espeak-ng to include switching and playback checks.

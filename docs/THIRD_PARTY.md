@@ -1,8 +1,7 @@
 # Third-party materials
 
-Kernmantle source is Apache-2.0. The local package is an unsigned integration
-build. Review native transitive notices, model attribution and the exact
-Debian dependencies again before public binary distribution.
+Kernmantle source is licensed under Apache-2.0. The Debian builds include
+the following materials under their respective licenses.
 
 - [sherpa-onnx 1.13.4](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v1.13.4)
   supplies the Rust interface and Linux static **no-tts** C API (Apache-2.0).
@@ -27,7 +26,8 @@ Debian dependencies again before public binary distribution.
   The other SLT phrases are “computer open calculator” and “stop listening”.
   The private-server test uses “computer mute” with the RMS voice and
   `-af 'aresample=16000,adelay=240,apad=pad_dur=0.6'`.
-- Cargo.lock pins Rust dependencies. The packaging script collects available
-  runtime crate license texts into `rust-licenses.txt`. PulseAudio utilities,
+- Cargo.lock pins Rust dependencies. The packaging script collects
+  runtime crate notices in `rust-licenses.txt`. The hound 3.5.1 entry refers
+  to the included Apache-2.0 license. PulseAudio utilities,
   playerctl, eSpeak NG and desktop apps run as separate system programs and
   are not bundled.

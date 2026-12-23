@@ -1,4 +1,7 @@
-# Alpha validation
+# Early validation results
+
+These measurements cover the initial alpha and subsequent optimization.
+For the current build use the [verification guide](INTEGRATION.md).
 
 Test host: Debian 13 x86_64 cloud VM, four CPU quota, Rust 1.85.1,
 CPU-only release build. All speech input used here was synthesized locally.
@@ -99,7 +102,7 @@ Reproduce the optional synthetic regression with FFmpeg including Flite.
 The test binary lives under deps, so pass the model directory explicitly.
 
 ```sh
-KM_MODEL_DIR="$PWD/models/en-20230626" cargo test --release --locked --bin km -- --ignored --nocapture
+KM_MODEL_DIR="$PWD/models/en-20230626" cargo test --release --locked --bin km speech::tests:: -- --ignored --test-threads=1 --nocapture
 ```
 
 The test compares exact transcripts across 12 commands and four synthetic

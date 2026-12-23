@@ -1,0 +1,29 @@
+name: Bug report
+description: Report unexpected behavior using a safe, minimal example.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For sensitive issues follow [SECURITY.md](https://github.com/suhas-init/kernmantle/blob/main/SECURITY.md).
+        Keep recordings, personal transcripts, page text, usernames and full logs out of this form.
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include km --version, installation method, Debian version, desktop and X11 or Wayland.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include preview or live mode and granted permissions. Use a fictional example.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Expected and observed behavior
+      description: Mention any manual stop action or visible error. Remove personal data.
+    validations:
+      required: true

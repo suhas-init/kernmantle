@@ -1,40 +1,85 @@
-# Debian 13 amd64 development build
+# Install Kernmantle
 
-Use Rust 1.85.1 or compatible, Cargo, build-essential, curl, ca-certificates,
-bzip2 and pkg-config. For the menu build also install desktop-file-utils.
-From the repository root, with network access for the first two commands,
+Target platform is **Debian 13 (trixie), amd64**. Both package variants include
+the English model and speech runtime. Choose the desktop build for GTK,
+the application menu and the CLI. The smaller CLI build uses the same
+package name. Install one variant at a time.
 
-```sh
-./scripts/setup
-cargo fetch --locked --target x86_64-unknown-linux-gnu
-cargo build --locked --release
-target/release/km demo
-scripts/package --gui
-```
+## Install a local package
 
-The last command builds an unsigned local package with a menu entry.
-Use `scripts/package` without flags for CLI only. Both variants install
-the same package name. The packaging stage runs offline, checks the
-staged model through the demo and writes an adjacent SHA-256 file.
-Checksums detect damage, not publisher identity.
-
-To test without root, use the isolated validation instructions in UI.md.
-For a supervised install after reviewing the package, run from `dist/`,
+Obtain the package and its matching `.sha256` file from a trusted build.
+Run these commands in the download directory. A checksum detects corruption.
+These beta packages are unsigned, so verify the source separately.
 
 ```sh
-sha256sum -c kernmantle_0.1.0~alpha1+desktop1_amd64.deb.sha256
-sudo apt install ./kernmantle_0.1.0~alpha1+desktop1_amd64.deb
+file=kernmantle_0.2.0~beta.1+desktop1_amd64.deb
+sha256sum -c "$file.sha256" && sudo apt install "./$file"
+km demo
 km doctor
 km gui
 ```
 
-Voice input requires pulseaudio-utils and a working local PulseAudio or
-PipeWire Pulse service. The optional interface uses Python 3.11+, python3-gi
-and gir1.2-gtk-3.0. Optional playerctl and espeak-ng provide media and spoken
-feedback. No system service, autostart, desktop extension or first-run
-download. Models live under /usr/share/kernmantle/en. Unset KM_MODEL_DIR
-to use them. See /usr/share/doc/kernmantle for licenses and attribution.
+For CLI only use `file=kernmantle_0.2.0~beta.1_amd64.deb` and omit `km gui`.
+No service, autostart entry or privileged installation script runs on
+Kernmantle's behalf. Run the program as your desktop user.
 
-Close the window and run `sudo apt remove kernmantle` to uninstall.
-There are no package-maintained user files or maintainer scripts. User
-preferences in the XDG config directory remain under user control.
+## Build from source
+
+Install Rust and Cargo (tested with 1.85.1, minimum 1.85) using
+[rustup](https://rustup.rs/) or the distribution. Set up the native tools
+and download the build inputs once.
+
+```sh
+sudo apt install git build-essential pkg-config curl ca-certificates bzip2 python3 pulseaudio-utils
+git clone https://github.com/suhas-init/kernmantle.git
+cd kernmantle
+./scripts/setup
+cargo fetch --locked --target x86_64-unknown-linux-gnu
+cargo build --locked --release --offline
+./target/release/km demo
+export PATH="$PWD/target/release:$PATH"
+```
+
+Setup verifies SHA-256 pins before extracting the speech libraries and
+model. Keep `.cache/` and `models/` for subsequent offline builds.
+The executable checks the model at startup. From a checkout it uses
+`models/en-20230626`. An explicit `KM_MODEL_DIR` overrides the default.
+If a check fails, verify your checkout and rerun setup with a fresh cache.
+
+To build a Debian package from that checkout, run either command below.
+Use the files under `dist/` with the installation steps above.
+
+```sh
+sudo apt install dpkg-dev desktop-file-utils
+./scripts/package
+./scripts/package --gui
+```
+
+## Optional integrations
+
+| Integration | What to install or enable |
+| --- | --- |
+| [GTK desktop](UI.md) from source | python3-gi, gir1.2-gtk-3.0, librsvg2-common |
+| Microphone and volume | A running local PulseAudio or PipeWire Pulse session. Check the default source with `pactl get-default-source` |
+| Media and speech output | playerctl for MPRIS players, espeak-ng for local readback |
+| [Writing](DICTATION.md) | mousepad, at-spi2-core, GTK accessibility, X11 with EWMH and XRes 1.2 |
+| [Firefox](BROWSER_APPS.md#firefox-setup) | Native firefox-esr 128+, registration and temporary extension. GTK bindings for reviewed transfers |
+
+With the package installed, run `km-firefox` **without sudo**. Load the
+printed manifest in Firefox under `about:debugging#/runtime/this-firefox`
+using **Load Temporary Add-on**. Registration is per user and survives a
+browser restart. The extension itself lasts until Firefox exits.
+
+## Troubleshooting and removal
+
+- `km doctor` checks the model and microphone environment. Use
+  `km doctor --desktop` for desktop capabilities or `km doctor --json` for
+  their machine-readable form. A headless setup can still run `km demo`.
+- If the microphone is busy, close other Kernmantle listeners. Try
+  `km listen --once` in a quiet room and wait for the listening prompt.
+- If you change the location of the registered binary, remove the old
+  registration first. Reload the extension after an upgrade.
+- To uninstall, stop Kernmantle, remove the temporary add-on and run
+  `km-firefox --remove` if registered. Then run `sudo apt remove kernmantle`.
+  Review user preferences under `${XDG_CONFIG_HOME:-$HOME/.config}/kernmantle`
+  separately. Package removal leaves user files alone.

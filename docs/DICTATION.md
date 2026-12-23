@@ -2,8 +2,7 @@
 
 ## Start writing
 
-Use the [source prerequisites](INSTALL.md) and `./scripts/setup` for the pinned
-English Zipformer model. Install `pulseaudio-utils` with a local PulseAudio or
+Follow the [installation guide](INSTALL.md) for the bundled English model. Install `pulseaudio-utils` with a local PulseAudio or
 PipeWire Pulse service. Direct writing needs `mousepad`, `at-spi2-core`,
 a working GTK accessibility bridge, and a local X11 window manager with EWMH
 and XRes 1.2. The optional GUI needs `python3-gi` and `gir1.2-gtk-3.0`.
@@ -148,9 +147,3 @@ elapsed time from playback completion through readback. The GTK variant
 checks focus loss, resume and cleanup. The Rust variant checks Unicode,
 stale content, permissions and contextual workflows. Timing and word errors
 vary. A synthetic voice is not a microphone accuracy benchmark.
-
-Integrate after `feature/browser-app-intelligence` at
-`4fc4d0c2d2c166f92b85ef5b1a0d6b2280141d51`. Keep the shared AT-SPI
-helpers with both drivers. Review the listener, window permits and GTK
-pipe together. Repeat the isolated checks and try real speech on the target
-Debian desktop before promoting a beta.
