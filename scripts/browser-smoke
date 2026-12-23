@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""Debian integration test. Disposable Firefox, private PulseAudio, local fixture."""
+import http.server
+import json
+import os
+from pathlib import Path
+import runpy
+import shutil
+import socket
+import subprocess as sp
+import threading
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+SMOKE = runpy.run_path(str(ROOT / "scripts/smoke"))
+
+
+class Fixture(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        title = b"Second" if self.path == "/second" else b"Local Kernmantle"
+        self.wfile.write(b"<!doctype html><title>" + title + b"</title><p>installation</p>")
+
+    def log_message(self, *_):
+        pass
+
+
+def voice(exe, clip, env):
+    sp.run(["pactl", "set-default-source", "test_mic"], env=env, check=True)
+    with sp.Popen([exe, "listen", "--once", "--apply", "--web", "--show-text"],
+                  env=env, stdout=sp.PIPE, stderr=sp.STDOUT, bufsize=0) as child:
+        try:
+            SMOKE["wait_for"](child, "Listening")
+            time.sleep(0.5)
+            sp.run(["paplay", "-d", "test_input", "--latency-msec=40", clip],
+                   env=env, timeout=10, check=True)
+            SMOKE["wait_for"](child, "Firefox accepted go back")
+            assert child.wait(timeout=5) == 0
+        finally:
+            if child.poll() is None:
+                child.kill()
+
+
+def exercise(sock, server, exe, clip, env):
+    # Test-only Marionette session. No debugger or automation port in the product.
+    stream = sock.makefile("rb")
+
+    def read():
+        size = bytearray()
+        while True:
+            c = stream.read(1)
+            if c == b":":
+                return json.loads(stream.read(int(size)))
+            if not c.isdigit() or len(size) >= 8:
+                raise RuntimeError("Malformed Marionette response")
+            size.extend(c)
+
+    def call(key, **args):
+        data = json.dumps([0, 1, key, args]).encode()
+        sock.sendall(str(len(data)).encode() + b":" + data)
+        _, _, error, result = read()
+        if error:
+            raise RuntimeError(error["message"])
+        return result
+
+    def control(op):
+        sp.run([exe, "browser", "--apply", "--web", op], env=env, check=True, timeout=10)
+
+    read()
+    call("WebDriver:NewSession", capabilities={"alwaysMatch": {}})
+    call("WebDriver:Navigate", url=f"http://127.0.0.1:{server.server_port}/")
+    assert call("WebDriver:GetTitle")["value"] == "Local Kernmantle"
+    addon = call("Addon:Install", path=str(ROOT / "browser/firefox"), temporary=True)
+    assert addon["value"] == "browser@kernmantle.local"
+    time.sleep(2)
+    control("zoom-in")
+    assert len(call("WebDriver:GetWindowHandles")) == 1
+    call("WebDriver:Navigate", url=f"http://127.0.0.1:{server.server_port}/second")
+    assert call("WebDriver:GetTitle")["value"] == "Second"
+    voice(exe, clip, env)
+    for _ in range(20):
+        if call("WebDriver:GetTitle")["value"] == "Local Kernmantle":
+            break
+        time.sleep(0.1)
+    else:
+        raise RuntimeError("Firefox did not navigate back to the fixture")
+    control("new")
+    assert len(call("WebDriver:GetWindowHandles")) == 2
+    control("previous")
+    control("zoom-reset")
+    print("Firefox voice smoke passed")
+
+
+def test(env):
+    home = Path(env["HOME"])
+    # A distinct executable inode prevents talking to an existing user's bridge.
+    exe = home / "km"
+    shutil.copyfile(ROOT / "target/release/km", exe)
+    exe.chmod(0o700)
+    env["KM_MODEL_DIR"] = str(ROOT / "models/en-20230626")
+    env["XDG_CACHE_HOME"] = str(home)
+    clip = home / "speech.wav"
+    sp.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+            "flite=text='computer go back':voice=slt", "-ar", "16000", clip],
+           check=True, env=env)
+    sp.run([ROOT / "scripts/browser-install", exe], env=env, check=True)
+    profile = home / "profile"
+    profile.mkdir()
+    (profile / "user.js").write_text("""
+user_pref("marionette.port", 0);
+user_pref("browser.shell.checkDefaultBrowser", false);
+user_pref("browser.startup.page", 0);
+user_pref("browser.newtabpage.enabled", false);
+user_pref("datareporting.policy.dataSubmissionEnabled", false);
+user_pref("network.proxy.type", 1);
+user_pref("network.proxy.http", "127.0.0.1");
+user_pref("network.proxy.http_port", 1);
+user_pref("network.proxy.ssl", "127.0.0.1");
+user_pref("network.proxy.ssl_port", 1);
+""")
+    args = [os.environ.get("FIREFOX", "firefox-esr"), "-no-remote", "-headless",
+            "-profile", profile, "-marionette", "about:blank"]
+    with http.server.HTTPServer(("127.0.0.1", 0), Fixture) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        with sp.Popen(args, env=env, stdout=sp.DEVNULL, stderr=sp.DEVNULL) as ff:
+            try:
+                port = profile / "MarionetteActivePort"
+                start = time.monotonic()
+                while not port.exists():
+                    if time.monotonic() - start > 30 or ff.poll() is not None:
+                        raise RuntimeError("Firefox failed to start")
+                    time.sleep(0.1)
+                with socket.create_connection(("127.0.0.1", int(port.read_text())), timeout=35) as sock:
+                    exercise(sock, server, exe, clip, env)
+            finally:
+                server.shutdown()
+                ff.terminate()
+                try:
+                    ff.wait(timeout=10)
+                except sp.TimeoutExpired:
+                    ff.kill()
+
+
+SMOKE["main"].__globals__["test"] = test
+SMOKE["main"]()
