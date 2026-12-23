@@ -43,6 +43,7 @@ const HELP: &str = "Kernmantle · offline English voice control for Linux
   km listen [--once] [--show-text]         Preview microphone commands
   km listen --apply [--apps] [--web [--search]] [--speak]     Enable live actions (also accepts --once)
   km browser --apply --web OP              Firefox new/next/previous/back/forward/reload/zoom-in/zoom-out/zoom-reset
+  km browser --apply --web numbers|hide|links|headings|select N    Requires toolbar grant
   km commands                              List supported phrases
 
 Live actions require the spoken prefix “computer”. Stop with “stop listening”
@@ -63,6 +64,7 @@ Use one or two different types of action, or “open Firefox and calculator”.
   Firefox   visit GitHub · previous tab · switch to the second tab · scroll down two pages
             --web permits Firefox control. --search also requires toolbar confirmation.
   Writing   start dictation · type hello world · pause/resume/stop dictation · undo that
+  Page      show numbers · open number five · show available links · show page headings
   Stop      stop listening · cancel · stop (no prefix required)
 
 Apps require --apps. Wait for the next Listening prompt before speaking again.";
@@ -139,6 +141,9 @@ fn respond_in(
     };
     match decision {
         Decision::Stop => {
+            if matches!(mode, Mode::Web { .. }) {
+                desktop::browser::dismiss();
+            }
             if gui {
                 ui::event("Paused", "Stopped listening.")
             }
@@ -240,6 +245,14 @@ fn demo() -> Result<()> {
 }
 
 fn listen(args: &[String]) -> Result<()> {
+    let result = session(args);
+    if cancelled() && args.iter().any(|s| s == "--web") {
+        desktop::browser::dismiss();
+    }
+    result
+}
+
+fn session(args: &[String]) -> Result<()> {
     let has = |s: &str| args.iter().any(|a| a == s);
     for a in args {
         ensure!(
@@ -363,6 +376,9 @@ fn main() -> Result<()> {
             let p = kern::browser_cli(rest)?;
             ctrlc::set_handler(|| STOP.store(true, Ordering::SeqCst))?;
             let outcome = mantle::plan(vec![p]);
+            if cancelled() {
+                desktop::browser::dismiss();
+            }
             if let Some(e) = outcome.failure {
                 return Err(e);
             }

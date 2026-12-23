@@ -3,12 +3,20 @@
 let port, pending, epoch = 0;
 const { tabs, windows, browserAction: button } = browser;
 const fail = state => { throw new Error(state); };
-const changed = () => { epoch++; };
+const pages = ["controls","links","headings","navigation","identity","numbers","hide","select",
+  "follow","locate","section","nextHeading","previousHeading","returnPosition","paragraph","selection","title"];
+let numberedTab;
+function dismiss() {
+  const id = numberedTab;
+  numberedTab = undefined;
+  if (id !== undefined) tabs.sendMessage(id,{dismiss:true},{frameId:0}).catch(() => {});
+}
+const changed = () => { epoch++; dismiss(); };
 tabs.onActivated.addListener(changed);
 tabs.onRemoved.addListener(changed);
 tabs.onMoved.addListener(changed);
 tabs.onUpdated.addListener((id, info) => {
-  if (info.status === "loading" && id === pending?.tab?.id) changed();
+  if (info.status === "loading" && (id === pending?.tab?.id || id === numberedTab)) changed();
 });
 windows.onCreated.addListener(changed);
 windows.onRemoved.addListener(changed);
@@ -23,6 +31,14 @@ async function target() {
 }
 
 function validate({op, arg}) {
+  if (pages.includes(op)) {
+    if (["follow","locate","section"].includes(op)) {
+      if (typeof arg !== "string" || !/^[a-zA-Z0-9 '-]{1,120}$/.test(arg) || !/[a-zA-Z0-9]/.test(arg)) fail("invalid");
+      return;
+    }
+    if (op === "select" ? !Number.isInteger(arg) || arg < 1 || arg > 20 : arg !== null) fail("invalid");
+    return;
+  }
   switch (op) {
     case "visit": {
       const url = new URL(arg);
@@ -58,6 +74,16 @@ async function perform(job) {
   const {op, arg} = job.cmd;
   const {tab, list} = await confirmTarget(job);
   const id = tab.id;
+  if (pages.includes(op)) {
+    if (!job.document) fail("grant");
+    if (["numbers","follow","locate","section"].includes(op)) numberedTab = id;
+    const result = await tabs.sendMessage(id,{...job.cmd,document:job.document},{frameId:0});
+    await confirmTarget(job);
+    if (result?.error === "stale") fail("stale");
+    if (!result || typeof result.detail !== "string" || result.detail.length > 480) fail("unsupported");
+    job.detail = result.detail;
+    return;
+  }
   switch (op) {
     case "probe": return;
     case "focus":
@@ -122,7 +148,7 @@ function reply(job, state) {
   if (job !== pending) return;
   if (state !== "ready") clear();
   else job.ready = true;
-  port.postMessage({id:job.id,state});
+  port.postMessage({id:job.id,state,...(state === "done" && job.detail ? {detail:job.detail} : {})});
 }
 function review() {
   if (!port) connect();
@@ -139,18 +165,26 @@ function answer(id,yes) {
 async function message(msg) {
   let job = pending;
   try {
+    if (msg.dismiss) return dismiss();
     if (msg.prepare) {
       if (pending) clear();
       job = pending = {id:msg.id, cmd:msg.prepare, epoch, until:Date.now()+20000};
       validate(job.cmd);
       Object.assign(job,await target());
       await confirmTarget(job);
+      if (pages.includes(job.cmd.op)) {
+        try {
+          [job.document] = await tabs.executeScript(job.tab.id,{file:"semantic.js",frameId:0});
+        } catch { fail("grant"); }
+        if (!job.document) fail("grant");
+        await confirmTarget(job);
+      }
       job.review = ["search","close"].includes(job.cmd.op);
       job.timer = setTimeout(() => reply(job,"denied"),20000);
       if (job.review) button.setBadgeText({text:"?"});
       else reply(job,"ready");
     } else if (job && msg.id === job.id) {
-      if (msg.abort) return clear();
+      if (msg.abort) { dismiss(); return clear(); }
       if (!msg.commit || !job.ready || job.sent || (job.review && !job.approved)) fail("denied");
       job.sent = true;
       clearTimeout(job.timer);
@@ -158,7 +192,7 @@ async function message(msg) {
       reply(job,"done");
     }
   } catch (e) {
-    if (job) reply(job,["ambiguous","changed","denied","grant"].includes(e.message) ? e.message : "failed");
+    if (job) reply(job,["ambiguous","changed","denied","grant","stale"].includes(e.message) ? e.message : "failed");
   }
 }
 function connect() {
@@ -166,6 +200,7 @@ function connect() {
   port.onMessage.addListener(message);
   port.onDisconnect.addListener(() => {
     clear();
+    dismiss();
     port = null;
     button.setBadgeText({text:"!"});
   });

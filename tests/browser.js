@@ -51,6 +51,30 @@ async function check() {
     await prepare("visit",url);
     assert.equal(replies.pop(),"failed");
   }
+  for (const [op,arg] of [["select",0],["select",21],["numbers","url"],
+                         ["follow","javascript:code"],["locate","a".repeat(121)]]) {
+    assert.throws(() => context.validate({op,arg}), /invalid/);
+  }
+  let deliveries = 0;
+  browser.tabs.executeScript = async (id, options) => {
+    assert.equal(options.file, "semantic.js");
+    assert.equal(options.frameId, 0);
+    return ["first-document"];
+  };
+  browser.tabs.sendMessage = async (id, msg) => {
+    if (msg.dismiss) return;
+    deliveries++;
+    assert.equal(msg.document, "first-document");
+    return undefined; // A different document must not answer.
+  };
+  await prepare("select",1);
+  await commit();
+  assert.equal(replies.pop(),"failed");
+  await prepare("numbers");
+  browser.tabs.onActivated.fire();
+  await commit();
+  assert.equal(replies.pop(),"changed");
+  assert.equal(deliveries,1);
   await prepare("new");
   tabs.forEach(t => t.active = !t.active);
   await commit();
