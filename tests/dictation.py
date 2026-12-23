@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import runpy
 import subprocess as sp
+import sys
 import time
 from queue import Queue
 from threading import Thread
@@ -129,7 +130,11 @@ with helpers["pulse"](), sp.Popen(["xfwm4", "--compositor=off", "--sm-client-dis
         with sp.Popen(["/usr/bin/mousepad", "--disable-server"]) as editor:
             try:
                 time.sleep(2)
-                if os.environ.get("KM_TEST_GTK"):
+                if len(sys.argv) == 3:
+                    helpers["run"](km, "window", "focus", "--app", "mousepad", "--apps", "--apply")
+                    sp.run([sys.argv[2], "isolated_text", "--ignored", "--nocapture"],
+                           env=dict(os.environ, KM_PRIVATE_TEST="xvfb"), check=True, timeout=30)
+                elif os.environ.get("KM_TEST_GTK"):
                     gtk_controls()
                 else:
                     smoke(editor.pid)

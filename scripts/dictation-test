@@ -3,7 +3,12 @@
 set -eu
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+# xfconfd can flush its private settings when the test bus closes.
+cleanup() {
+    sleep 0.3
+    rm -rf -- "$tmp" 2>/dev/null || { sleep 1; rm -rf -- "$tmp"; }
+}
+trap cleanup EXIT
 unset DISPLAY XAUTHORITY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS XDG_DATA_HOME XDG_CACHE_HOME AT_SPI_BUS_ADDRESS SESSION_MANAGER NO_AT_BRIDGE KM_MODEL_DIR
 export HOME="$tmp" XDG_CONFIG_HOME="$tmp/config" XDG_RUNTIME_DIR="$tmp" XDG_SESSION_TYPE=x11
 export GDK_BACKEND=x11 GSETTINGS_BACKEND=memory GTK_MODULES=atk-bridge KM_UI_ISOLATED=1

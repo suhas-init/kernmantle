@@ -33,8 +33,11 @@ pub struct Editor {
 // EDITABLE, ENABLED, FOCUSABLE, FOCUSED, MULTI_LINE, SENSITIVE, SHOWING,
 // VISIBLE. Reject defunct, single-line, stale and read-only controls.
 fn eligible(role: u32, states: &[u32]) -> bool {
-    const NEED: u32 = 1 << 7 | 1 << 8 | 1 << 11 | 1 << 12 | 1 << 17 | 1 << 24 | 1 << 25 | 1 << 30;
-    matches!(states,[lo,hi,..] if role==61 && lo&NEED==NEED && lo&(1<<6|1<<26|1<<27)==0 && hi&(1<<11)==0)
+    const NEED: u32 =
+        (1 << 7) | (1 << 8) | (1 << 11) | (1 << 12) | (1 << 17) | (1 << 24) | (1 << 25) | (1 << 30);
+    const DENY: u32 = (1 << 6) | (1 << 26) | (1 << 27);
+    let [lo, hi, ..] = states else { return false };
+    role == 61 && lo & NEED == NEED && lo & DENY == 0 && hi & (1 << 11) == 0
 }
 
 async fn document(t: &Target<'_>) -> Result<String> {
@@ -64,8 +67,12 @@ async fn number(t: &Target<'_>, p: &str, key: &str) -> Result<i32> {
     Ok(call!(t, p, PROPS, "Get", &(TEXT, key), OwnedValue).try_into()?)
 }
 
-async fn snapshot(t: &Target<'_>) -> Result<(Identity, String)> {
+async fn snapshot(t: &Target<'_>, bound: Option<&Identity>) -> Result<(Identity, String)> {
     let path = document(t).await?;
+    ensure!(
+        bound.is_none_or(|id| id.path == path && id.owner == t.name),
+        "document control changed"
+    );
     let p = path.as_str();
     let count = number(t, p, "CharacterCount").await?;
     ensure!((0..=12000).contains(&count), "document too large");
@@ -102,7 +109,7 @@ impl Editor {
         bus::bounded(1500, async {
             let a = bus::a11y(&bus::session().await?).await?;
             let t = find(&a, Path::new("/usr/bin/mousepad")).await?;
-            let (id, doc) = snapshot(&t).await?;
+            let (id, doc) = snapshot(&t, None).await?;
             Ok(Self {
                 watch: windows::FocusWatch::new(id.window.0)?,
                 id,
@@ -128,7 +135,7 @@ impl Editor {
     }
 
     async fn verify(&self, t: &Target<'_>, expected: &str) -> Result<()> {
-        let (id, doc) = snapshot(t).await?;
+        let (id, doc) = snapshot(t, Some(&self.id)).await?;
         ensure!(!self.lost() && self.id == id, "editor or tab changed");
         let prefix = doc
             .strip_suffix(expected)
@@ -200,7 +207,7 @@ mod tests {
     use super::*;
     #[test]
     fn reject_sensitive() {
-        let ok = 0x43023880 | 1 << 8;
+        let ok = 0x43023980;
         assert!(eligible(61, &[ok, 0]));
         for role in [40, 60, 79] {
             assert!(!eligible(role, &[ok, 0]));
@@ -221,6 +228,7 @@ mod tests {
         let g = crate::kern::text_grant("mousepad", true)?;
         let mut editor = Editor::bind(&g)?;
         ensure!(editor.start == 0, "blank document required");
+        let mut stale = Editor::bind(&g)?;
         for (old, new) in [
             ("", "héllo 🌍"),
             ("héllo 🌍", "héllo Debian"),
@@ -229,6 +237,11 @@ mod tests {
             crate::mantle::edit(&mut editor, g.edit(old, new)?)?;
         }
         assert!(crate::mantle::edit(&mut editor, g.edit("different", "")?).is_err());
+        assert!(crate::mantle::edit(&mut stale, g.edit("", "stale")?).is_err());
+        crate::mantle::edit(&mut editor, g.edit("héllo 🌍", "")?)?;
+        crate::dictation::isolated_workflow()?;
+        // The other session appended and then undid only its own range.
+        crate::mantle::edit(&mut editor, g.edit("", "")?)?;
         Ok(())
     }
 }

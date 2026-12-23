@@ -38,7 +38,7 @@ enum Turn<'a> {
     Command,
     Ignore,
 }
-fn parse<'a>(state: State, raw: &'a str) -> Turn<'a> {
+fn parse(state: State, raw: &str) -> Turn<'_> {
     let text = raw.trim();
     let prefixed = text
         .strip_prefix("computer ")
@@ -194,7 +194,18 @@ impl Session {
     }
 
     fn workflow(&mut self, request: &str, words: Option<&str>) -> Result<()> {
-        ensure!(self.grant.is_some(), "writing permission required");
+        ensure!(
+            self.grant.is_some()
+                && matches!(
+                    self.mode,
+                    Mode::Live { apps: true } | Mode::Web { apps: true, .. }
+                ),
+            "workflow requires --apply --apps --write"
+        );
+        ensure!(
+            words.is_none_or(|s| !s.trim().is_empty()),
+            "nothing to write"
+        );
         crate::desktop::windows::preflight(kern::App::Mousepad)?;
         // The first step is a fixed command. Only its own permit can launch
         // or focus. No words from the payload enter the command planner.
@@ -246,6 +257,9 @@ impl Session {
                         )?;
                     }
                     self.state = State::Dictating;
+                    if self.gui {
+                        ui::event("Dictating", "Resumed · waiting for speech");
+                    }
                 }
             }
             Turn::There => {
@@ -274,6 +288,10 @@ impl Session {
             Turn::Edit(edit) => {
                 let draft = self.history.edit(edit)?;
                 self.commit(draft, Some(edit))?;
+                if matches!(edit, Edit::Correct) {
+                    // The replacement is prose even after a one-shot write.
+                    self.state = State::Dictating;
+                }
             }
             Turn::Command => {
                 self.editor = None;
@@ -436,10 +454,13 @@ pub fn run(args: &[String], direct: bool) -> Result<()> {
             session
                 .turn("computer resume dictation")
                 .context("Mousepad resume refused")?;
-            ui::event("Dictating", "Resumed · waiting for speech");
             continue;
         }
-        if cancelled() || Instant::now() >= deadline {
+        if cancelled() {
+            break;
+        }
+        if Instant::now() >= deadline {
+            ensure!(!once, "listening timed out");
             break;
         }
         if lost() {
@@ -466,6 +487,45 @@ pub fn run(args: &[String], direct: bool) -> Result<()> {
         );
     }
     eprintln!("Stopped · microphone session ended");
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn isolated_workflow() -> Result<()> {
+    let mut s = Session {
+        state: State::Command,
+        grant: Some(kern::text_grant("mousepad", true)?),
+        editor: None,
+        history: History::default(),
+        plain: false,
+        show: false,
+        gui: false,
+        mode: Mode::Live { apps: false },
+        last: Instant::now(),
+        recent: Default::default(),
+    };
+    ensure!(
+        s.turn("computer focus mousepad and type denied").is_err(),
+        "missing app grant"
+    );
+    s.mode = Mode::Live { apps: true };
+    s.turn("computer focus mousepad and type apples and oranges")?;
+    ensure!(
+        s.history.current.text == "apples and oranges",
+        "literal conjunction lost"
+    );
+    s.turn("computer undo that")?;
+    s.turn("computer focus mousepad")?;
+    s.turn("computer maximize it")?;
+    s.turn("computer start dictating there")?;
+    ensure!(s.state == State::Dictating, "dictation did not start");
+    s.turn("computer open terminal")?;
+    ensure!(
+        s.history.current.text == "Computer open terminal",
+        "literal speech dispatched"
+    );
+    s.turn("computer undo that")?;
+    s.turn("computer stop dictation")?;
     Ok(())
 }
 

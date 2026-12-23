@@ -43,7 +43,6 @@ impl Recent {
             text,
             "computer focus it"
                 | "computer maximize it"
-                | "computer minimise it"
                 | "computer minimize it"
                 | "computer restore it"
         ) {
@@ -66,6 +65,9 @@ impl Recent {
         let (Action::Open(app) | Action::Window(_, app)) = action else {
             return;
         };
+        if windows::preflight(app).is_err() {
+            return;
+        }
         for _ in 0..12 {
             if cancelled() {
                 break;
