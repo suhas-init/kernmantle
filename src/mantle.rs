@@ -347,6 +347,7 @@ pub fn speak(reply: &str) -> Result<()> {
 /// at dispatch because a desktop may change after the check.
 fn preflight(action: Action) -> Result<()> {
     match action {
+        Action::Transfer(_) => crate::desktop::browser::preflight()?,
         Action::Browser(op) => {
             if let Some(a) = op.external_app() {
                 return preflight(Action::Open(a));
@@ -467,7 +468,11 @@ fn execute(permit: Permit) -> Result<String> {
     if matches!(permit.action(), Action::Window(..)) {
         return crate::desktop::windows::execute(permit.into_window()?);
     }
+    if matches!(permit.action(), Action::Transfer(_)) {
+        return crate::transfer::run(permit, None);
+    }
     match permit.consume() {
+        Action::Transfer(_) => unreachable!(),
         Action::Status(q) => Ok(q.read()?.to_string()),
         Action::Time => Ok(chrono::Local::now().format("It is %H:%M.").to_string()),
         Action::Date => Ok(chrono::Local::now()

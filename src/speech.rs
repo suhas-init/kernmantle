@@ -87,8 +87,8 @@ impl Engine {
         self.1
     }
 
-    pub fn writing(prose: bool) -> Result<Self> {
-        Self::load_profile(false, prose, true)
+    pub fn writing(prose: bool, web: bool) -> Result<Self> {
+        Self::load_profile(web && !prose, prose, true)
     }
     fn load_profile(web: bool, prose: bool, writing: bool) -> Result<Self> {
         let dir = model_dir();

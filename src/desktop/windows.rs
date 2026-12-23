@@ -315,6 +315,9 @@ pub(super) fn focused_editor() -> Result<(Window, u32)> {
 }
 
 pub fn focused(app: crate::kern::App) -> Result<(Window, u32)> {
+    identity(app, true)
+}
+pub fn identity(app: crate::kern::App, require_focus: bool) -> Result<(Window, u32)> {
     let path = fs::canonicalize(executable(app)?)?;
     x11_only()?;
     with_display(|d| {
@@ -324,6 +327,9 @@ pub fn focused(app: crate::kern::App) -> Result<(Window, u32)> {
         );
         d.supported()?;
         let id = d.target(&path)?;
+        if !require_focus {
+            return Ok(id);
+        }
         let (active, hidden, ..) = d.state(id.0)?;
         // GTK may use a focus proxy child. Verify its server-side owner too.
         let focus = d.c.get_input_focus()?.reply()?.focus;

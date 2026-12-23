@@ -255,28 +255,30 @@
     return /^[\p{L} .,!?'"’“”()—-]+$/u.test(words) ? words : "";
   }
 
-  function read(op) {
-    if (op === "title") return safe(document.title,100) || "Title unavailable.";
+  function read(op, transfer = false) {
+    // Never return an error string as transferable content.
+    const unavailable = message => transfer ? "" : message;
+    if (op === "title") return safe(document.title,100) || unavailable("Title unavailable.");
     if (op === "selection") {
       const selection = window.getSelection();
       if (selection?.rangeCount === 1 && !selection.isCollapsed) {
         const range = selection.getRangeAt(0);
         const node = range.startContainer;
         if (node === range.endContainer && node.nodeType === Node.TEXT_NODE && paragraph(node.parentElement)) {
-          return safe(range.toString(),220) || "Selection unavailable.";
+          return safe(range.toString(),220) || unavailable("Selection unavailable.");
         }
       }
-      return "Select ordinary visible paragraph text.";
+      return unavailable("Select ordinary visible paragraph text.");
     }
     const list = document.getElementsByTagName("p");
-    if (list.length > 300) return "Select a short paragraph first.";
+    if (list.length > 300) return unavailable("Select a short paragraph first.");
     let current;
     for (const p of list) {
       if (!visible(p)) continue;
-      if (current) return "Multiple paragraphs. Select the text to read.";
+      if (current) return unavailable("Multiple paragraphs. Select the text to read.");
       current = p;
     }
-    return paragraph(current) || "No eligible fully visible paragraph.";
+    return paragraph(current) || unavailable("No eligible fully visible paragraph.");
   }
 
   function inspect(op,arg) {
@@ -304,6 +306,10 @@
     if (msg.dismiss) { hide(); return; }
     if (msg.document !== nonce || document.hidden) return;
     try {
+      if (msg.transfer && ["title","selection","paragraph"].includes(msg.op)) {
+        const detail = read(msg.op,true);
+        return Promise.resolve({detail,eligible:Boolean(detail)});
+      }
       return Promise.resolve({detail:inspect(msg.op,msg.arg)});
     } catch (e) {
       return Promise.resolve({error:e.message === "stale" ? "stale" : "failed"});

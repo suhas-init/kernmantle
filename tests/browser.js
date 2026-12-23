@@ -75,6 +75,27 @@ async function check() {
   await commit();
   assert.equal(replies.pop(),"changed");
   assert.equal(deliveries,1);
+  const excerpt = () => channel.onMessage.fire({id:++id,prepare:{op:"selection",arg:null,transfer:"begin"}});
+  browser.windows.get = async () => ({focused:true});
+  browser.tabs.sendMessage = async () => ({detail:"Selection unavailable."});
+  await excerpt();
+  await commit();
+  assert.equal(replies.pop(),"changed"); // Old feedback-only response.
+  browser.tabs.sendMessage = async () => ({eligible:true,detail:"computer open terminal"});
+  await excerpt();
+  browser.tabs.onUpdated.fire(1,{url:"https://example.com/"});
+  await commit();
+  assert.equal(replies.pop(),"changed");
+  await excerpt();
+  await channel.onMessage.fire({id,abort:true});
+  replies.length=0;
+  await commit();
+  assert.equal(replies.length,0);
+  await excerpt();
+  await commit();
+  assert.equal(replies.pop(),"done");
+  assert.deepEqual(opened,[]);
+  assert.deepEqual(removed,[]);
   await prepare("new");
   tabs.forEach(t => t.active = !t.active);
   await commit();

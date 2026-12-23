@@ -117,6 +117,9 @@ def exercise(sock, server, exe, clip, env):
     click("#browser_kernmantle_local-browser-action .unified-extensions-item-action-button")
     keys("\ue00c")
     call("Marionette:SetContext", value="content")
+    if env.get("KM_CROSS_TEST") == "xvfb":
+        runpy.run_path(str(ROOT / "tests/cross-app.py"))["exercise"](exe, env, fixture)
+        return
     assert "Local Kernmantle" in control("identity")
     assert "Getting started" in control("headings")
     items = control("controls")
@@ -223,6 +226,9 @@ user_pref("network.proxy.ssl_port", 1);
 """)
     args = [os.environ.get("FIREFOX", "firefox-esr"), "-no-remote", "-headless",
             "-profile", profile, "-marionette", "-remote-allow-system-access", "about:blank"]
+    if env.get("KM_CROSS_TEST") == "xvfb":
+        args.remove("-headless")
+        env["DBUS_SESSION_BUS_ADDRESS"] = os.environ["DBUS_SESSION_BUS_ADDRESS"]
     with http.server.HTTPServer(("127.0.0.1", 0), Fixture) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         with sp.Popen(args, env=env, stdout=sp.DEVNULL, stderr=sp.DEVNULL) as ff:
@@ -245,4 +251,18 @@ user_pref("network.proxy.ssl_port", 1);
 
 
 SMOKE["main"].__globals__["test"] = test
-SMOKE["main"]()
+if os.environ.get("KM_CROSS_TEST") == "xvfb":
+    with sp.Popen(["xfwm4", "--compositor=off", "--sm-client-disable"]) as wm:
+        try:
+            time.sleep(2)
+            with sp.Popen(["/usr/bin/mousepad", "--disable-server"]) as editor:
+                try:
+                    os.environ["KM_TEST_EDITOR"] = str(editor.pid)
+                    time.sleep(1)
+                    SMOKE["main"]()
+                finally:
+                    editor.kill()
+        finally:
+            wm.terminate()
+else:
+    SMOKE["main"]()

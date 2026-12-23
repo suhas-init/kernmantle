@@ -187,3 +187,39 @@ pub fn execute(op: Op) -> Result<String> {
         _ => format!("Firefox verified · {}", op.label()),
     })
 }
+
+// Require a positive eligibility result from the new bridge. Older versions
+// only return human feedback, which must never be copied into a document.
+#[derive(PartialEq)]
+pub struct Extract {
+    source: String,
+    pub text: String,
+}
+pub fn extract(page: Page, verify: bool) -> Result<Extract> {
+    use anyhow::Context;
+    ensure!(
+        matches!(page, Page::Title | Page::Paragraph | Page::Selection),
+        "invalid transfer source"
+    );
+    let mut message = page.message();
+    message["transfer"] = json!(if verify { "verify" } else { "begin" });
+    let value = host::request(message, false)?;
+    let source = value["source"]
+        .as_str()
+        .context("update the Firefox extension for transfer")?;
+    ensure!(
+        !source.is_empty() && source.len() <= 160,
+        "invalid source reference"
+    );
+    page::feedback(&value)?;
+    let text = value["detail"].as_str().context("missing excerpt")?;
+    ensure!(
+        !text.trim().is_empty()
+            && text.chars().count() <= if page == Page::Title { 100 } else { 220 },
+        "invalid excerpt"
+    );
+    Ok(Extract {
+        source: source.to_owned(),
+        text: text.to_owned(),
+    })
+}

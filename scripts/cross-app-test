@@ -1,0 +1,10 @@
+#!/bin/sh
+# Run only in a disposable home, X server, D-Bus session and browser profile.
+set -eu
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'sleep 0.4; rm -rf -- "$tmp"' EXIT
+unset DISPLAY WAYLAND_DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME AT_SPI_BUS_ADDRESS SESSION_MANAGER NO_AT_BRIDGE
+export HOME="$tmp" XDG_RUNTIME_DIR="$tmp" XDG_SESSION_TYPE=x11 GTK_MODULES=atk-bridge GSETTINGS_BACKEND=memory GDK_BACKEND=x11 KM_CROSS_TEST=xvfb
+export KM_BIN="${1:-target/debug/km}"
+xvfb-run -a dbus-run-session -- /usr/bin/python3 -B scripts/browser-smoke

@@ -245,7 +245,12 @@ impl Session {
             self.history = History::default();
         }
         match parse(self.state, text) {
-            Turn::Stop => self.state = State::Stopped,
+            Turn::Stop => {
+                if matches!(self.mode, Mode::Web { .. }) {
+                    crate::desktop::browser::dismiss();
+                }
+                self.state = State::Stopped
+            }
             Turn::Pause => self.state = State::Paused,
             Turn::Resume => {
                 if self.state == State::Paused {
@@ -296,8 +301,26 @@ impl Session {
             Turn::Command => {
                 self.editor = None;
                 self.history = History::default();
-                if crate::respond_in(text, self.mode, false, false, false, Some(&mut self.recent))?
-                {
+                if crate::intent::normalize(text).is_ok_and(|s| {
+                    s.strip_prefix("computer ")
+                        .and_then(|body| crate::transfer::source(crate::intent::polite(body)))
+                        .is_some()
+                }) {
+                    let kern::Decision::Execute(mut plan) = kern::decide(text, self.mode)? else {
+                        bail!("live transfer required")
+                    };
+                    println!(
+                        "{}",
+                        crate::transfer::run(plan.remove(0), self.grant.as_ref())?
+                    );
+                } else if crate::respond_in(
+                    text,
+                    self.mode,
+                    false,
+                    false,
+                    false,
+                    Some(&mut self.recent),
+                )? {
                     self.state = State::Stopped;
                 }
             }
@@ -319,7 +342,7 @@ pub fn run(args: &[String], direct: bool) -> Result<()> {
             "--app" if direct && app.is_none() => {
                 app = Some(flags.next().context("missing editor")?.as_str())
             }
-            "--write" | "--apps" if !direct => {}
+            "--write" | "--apps" | "--web" if !direct => {}
             _ => bail!("unknown dictation flag; see km help"),
         }
     }
@@ -358,8 +381,15 @@ pub fn run(args: &[String], direct: bool) -> Result<()> {
         plain: has("--plain"),
         show: has("--show-text"),
         gui,
-        mode: Mode::Live {
-            apps: has("--apps"),
+        mode: if has("--web") {
+            Mode::Web {
+                apps: has("--apps"),
+                search: false,
+            }
+        } else {
+            Mode::Live {
+                apps: has("--apps"),
+            }
         },
         last: Instant::now(),
     };
@@ -394,13 +424,13 @@ pub fn run(args: &[String], direct: bool) -> Result<()> {
             },
         );
     }
-    let mut engine = Engine::writing(direct)?;
+    let mut engine = Engine::writing(direct, has("--web"))?;
     let mut capture = None;
     while !cancelled() && Instant::now() < deadline && session.state != State::Stopped {
         let prose = session.state != State::Command;
         if prose != engine.prose() {
             drop(engine);
-            engine = Engine::writing(prose)?;
+            engine = Engine::writing(prose, has("--web"))?;
         }
         eprintln!(
             "{}",

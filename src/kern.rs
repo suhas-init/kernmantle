@@ -26,6 +26,7 @@ pub enum Media {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Browser(Op),
+    Transfer(crate::desktop::browser::Page),
     Open(App),
     NewWindow(App),
     Window(WindowOp, App),
@@ -51,6 +52,7 @@ impl Action {
     }
     pub fn label(self) -> &'static str {
         match self {
+            Self::Transfer(_) => "review a Firefox excerpt for Mousepad",
             Self::Browser(op) => op.label(),
             Self::Open(a) => a.label(),
             Self::NewWindow(_) => "open a new window",
@@ -164,6 +166,12 @@ pub fn decide(text: &str, mode: Mode) -> Result<Decision> {
         Mode::Preview => Ok(Decision::Preview(actions)),
         Mode::Live { apps } | Mode::Web { apps, .. } => {
             for action in &actions {
+                if matches!(action, Action::Transfer(_)) {
+                    ensure!(
+                        matches!(mode, Mode::Web { .. }),
+                        "Firefox transfer requires --web"
+                    );
+                }
                 if let Action::Browser(op) = action {
                     ensure!(
                         matches!(mode, Mode::Web { .. }),

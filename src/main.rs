@@ -7,6 +7,7 @@ mod kern;
 mod mantle;
 mod mic;
 mod speech;
+mod transfer;
 mod ui;
 
 use anyhow::{bail, ensure, Context, Result};
@@ -42,6 +43,7 @@ const HELP: &str = "Kernmantle · offline English voice control for Linux
   km listen --apply --write [--apps]       Allow voice dictation and editing in Mousepad
   km listen [--once] [--show-text]         Preview microphone commands
   km listen --apply [--apps] [--web [--search]] [--speak]     Enable live actions (also accepts --once)
+  km transfer --apply --web [--write] COMMAND    Review a Firefox excerpt in GTK
   km browser --apply --web OP              Firefox new/next/previous/back/forward/reload/zoom-in/zoom-out/zoom-reset
   km browser --apply --web numbers|hide|links|headings|select N    Requires toolbar grant
   km commands                              List supported phrases
@@ -372,6 +374,7 @@ fn main() -> Result<()> {
         path if path.ends_with("/org.kernmantle.browser.json") && rest.len() == 1 => {
             desktop::browser::native(path, &rest[0])?
         }
+        "transfer" => transfer::cli(rest)?,
         "browser" => {
             let p = kern::browser_cli(rest)?;
             ctrlc::set_handler(|| STOP.store(true, Ordering::SeqCst))?;

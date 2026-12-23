@@ -5,7 +5,7 @@ const { tabs, windows, browserAction: button } = browser;
 const fail = state => { throw new Error(state); };
 const pages = ["controls","links","headings","navigation","identity","numbers","hide","select",
   "follow","locate","section","nextHeading","previousHeading","returnPosition","paragraph","selection","title"];
-let numberedTab;
+let numberedTab, navigation = 0;
 function dismiss() {
   const id = numberedTab;
   numberedTab = undefined;
@@ -17,6 +17,7 @@ tabs.onRemoved.addListener(changed);
 tabs.onMoved.addListener(changed);
 tabs.onUpdated.addListener((id, info) => {
   if (info.status === "loading" && (id === pending?.tab?.id || id === numberedTab)) changed();
+  if (info.status === "loading" || info.url !== undefined) navigation++;
 });
 windows.onCreated.addListener(changed);
 windows.onRemoved.addListener(changed);
@@ -81,6 +82,12 @@ async function perform(job) {
     await confirmTarget(job);
     if (result?.error === "stale") fail("stale");
     if (!result || typeof result.detail !== "string" || result.detail.length > 480) fail("unsupported");
+    if (job.cmd.transfer) {
+      if (!result.eligible || !result.detail || job.navigation !== navigation) fail("changed");
+      if (job.cmd.transfer === "begin" && !(await windows.get(tab.windowId)).focused) fail("changed");
+      await confirmTarget(job);
+      job.source = [tab.windowId, id, job.document, job.epoch, job.navigation].join(":");
+    }
     job.detail = result.detail;
     return;
   }
@@ -148,7 +155,7 @@ function reply(job, state) {
   if (job !== pending) return;
   if (state !== "ready") clear();
   else job.ready = true;
-  port.postMessage({id:job.id,state,...(state === "done" && job.detail ? {detail:job.detail} : {})});
+  port.postMessage({id:job.id,state,...(state === "done" && job.source ? {source:job.source} : {}),...(state === "done" && job.detail ? {detail:job.detail} : {})});
 }
 function review() {
   if (!port) connect();
@@ -170,6 +177,11 @@ async function message(msg) {
       if (pending) clear();
       job = pending = {id:msg.id, cmd:msg.prepare, epoch, until:Date.now()+20000};
       validate(job.cmd);
+      if (job.cmd.transfer) {
+        if (!["paragraph","selection","title"].includes(job.cmd.op) ||
+            !["begin","verify"].includes(job.cmd.transfer)) fail("invalid");
+        job.navigation = navigation;
+      }
       Object.assign(job,await target());
       await confirmTarget(job);
       if (pages.includes(job.cmd.op)) {
