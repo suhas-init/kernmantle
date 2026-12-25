@@ -23,7 +23,7 @@ x11rb = { version = "0.13", features = ["res"] }
 x11rb-protocol = "0.13"
 anyhow = "1"
 hound = "3.5"
-sherpa-onnx = "=1.13.4"
+sherpa-onnx = "=2.0.4"
 sha2 = "0.10"
 ctrlc = { version = "3", features = ["termination"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
